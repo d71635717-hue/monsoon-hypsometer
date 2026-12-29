@@ -105,6 +105,21 @@
     active: false,
   }));
 
+  // East coupled gear network (interconnected puzzle rings on the East pathway)
+  const EAST_START_ANGLES = [-1.1, 1.5, -0.8, 1.2];
+  const eastGears = terraces.map((t, idx) => ({
+    id: idx,
+    x: t.xMax - 150,
+    y: t.y - 26,
+    radius: idx % 2 === 0 ? 14 : 16,
+    teeth: idx % 2 === 0 ? 8 : 10,
+    angle: 0,
+    angularVel: 0,
+    ringAngle: EAST_START_ANGLES[idx],
+    ringAligned: false,
+    active: false,
+  }));
+
   function normalizeAngle(a) {
     while (a > Math.PI) a -= Math.PI * 2;
     while (a < -Math.PI) a += Math.PI * 2;
@@ -341,6 +356,14 @@
       g.delayTimer = 0;
       g.synced = true;
       g.active = false;
+    });
+
+    eastGears.forEach((eg, idx) => {
+      eg.angle = 0;
+      eg.angularVel = 0;
+      eg.ringAngle = EAST_START_ANGLES[idx];
+      eg.ringAligned = false;
+      eg.active = false;
     });
 
     spawnBeacon();
@@ -840,15 +863,33 @@
     }
 
     const activeGear = gears[player.tier];
-    const torque = 3.6 * (1 - activeGear.resistance * 0.55);
+    const torque = 5.4 * (1 - activeGear.resistance * 0.45);
     if (keys.has("KeyQ")) {
       activeGear.angularVel = -torque;
-      activeGear.delayTimer = 0.14;
+      activeGear.delayTimer = 0.12;
+      eastGears[player.tier].angularVel = torque * 0.8;
     } else if (keys.has("KeyF")) {
       activeGear.angularVel = torque;
-      activeGear.delayTimer = 0.14;
+      activeGear.delayTimer = 0.12;
+      eastGears[player.tier].angularVel = -torque * 0.8;
     } else if (hypsometer.heating) {
-      activeGear.angularVel = Math.min(5.5, activeGear.angularVel + 7.5 * (1 - activeGear.resistance * 0.4) * dt);
+      activeGear.angularVel = Math.min(7.2, activeGear.angularVel + 9.5 * (1 - activeGear.resistance * 0.35) * dt);
+      eastGears[player.tier].angularVel = -activeGear.angularVel * 0.7;
+    }
+
+    for (let i = 0; i < eastGears.length; i++) {
+      const eg = eastGears[i];
+      if (i > 0) {
+        eg.angularVel += (-eastGears[i - 1].angularVel * 0.75 - eg.angularVel) * Math.min(1, dt * 4.0);
+      }
+      if (i < eastGears.length - 1) {
+        eg.angularVel += (-eastGears[i + 1].angularVel * 0.75 - eg.angularVel) * Math.min(1, dt * 4.0);
+      }
+      eg.angle += eg.angularVel * dt;
+      eg.ringAngle = normalizeAngle(eg.ringAngle + eg.angularVel * 0.65 * dt);
+      eg.ringAligned = Math.abs(eg.ringAngle) < 0.42;
+      eg.angularVel *= Math.max(0, 1 - 1.5 * dt);
+      eg.active = Math.abs(eg.angularVel) > 0.25;
     }
 
     for (let i = 0; i < gears.length; i++) {
@@ -880,7 +921,8 @@
 
       const leftVel = i > 0 ? Math.abs(gears[i - 1].angularVel) : 0;
       const rightVel = i < gears.length - 1 ? Math.abs(gears[i + 1].angularVel) : 0;
-      g.synced = leftVel < 2.2 && rightVel < 2.2;
+      const eastVel = Math.abs(eastGears[i].angularVel);
+      g.synced = leftVel < 2.6 && rightVel < 2.6 && eastVel < 2.8;
     }
 
     let overflowCount = 0;
@@ -972,7 +1014,25 @@
       ctx.restore();
     }
 
-    for (const g of gears) {
+    // East coupled gear network links & cross-terrace coupling
+    for (let i = 0; i < eastGears.length; i++) {
+      const eg = eastGears[i];
+      ctx.save();
+      ctx.strokeStyle = eg.active || gears[i].active ? "rgba(127, 212, 255, 0.45)" : "rgba(184, 206, 212, 0.18)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 6]);
+      ctx.beginPath();
+      ctx.moveTo(gears[i].x, gears[i].y);
+      ctx.lineTo(eg.x, eg.y);
+      if (i < eastGears.length - 1) {
+        ctx.moveTo(eg.x, eg.y);
+        ctx.lineTo(eastGears[i + 1].x, eastGears[i + 1].y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const g of [...gears, ...eastGears]) {
       ctx.save();
       ctx.translate(g.x, g.y);
       ctx.strokeStyle = g.ringAligned ? "#7ef9c8" : "rgba(255, 179, 71, 0.65)";
