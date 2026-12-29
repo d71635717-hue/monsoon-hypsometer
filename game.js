@@ -162,6 +162,15 @@
     stability: 100,
   };
 
+  // Monsoon surge, recovery & emergency sluice state
+  const monsoon = {
+    surgeCountdown: 12.0,
+    surgeActiveTimer: 0,
+    recoveryTimer: 0,
+    emergencyCooldown: 0,
+    consecutiveOverflows: 0,
+  };
+
   // Performance tracking for Bronze / Silver / Gold rewards
   const perf = {
     accurateMeasures: 0,
@@ -283,6 +292,11 @@
     perf.syncMisses = 0;
     perf.efficientGates = 0;
     perf.overflowSeconds = 0;
+    monsoon.surgeCountdown = 12.0;
+    monsoon.surgeActiveTimer = 0;
+    monsoon.recoveryTimer = 0;
+    monsoon.emergencyCooldown = 0;
+    monsoon.consecutiveOverflows = 0;
     spawnBeaconTimer = 1.2;
     beacons.length = 0;
     splashes.length = 0;
@@ -469,6 +483,18 @@
           }
         }
         toggleSluiceGate(t, nearest);
+      } else if (code === "KeyX") {
+        if (monsoon.emergencyCooldown <= 0) {
+          monsoon.emergencyCooldown = 12.0;
+          terraces.forEach((t) => {
+            t.gates.forEach((g) => (g.targetOpen = true));
+            t.pressure = Math.max(0.1, t.pressure - 0.35);
+            t.water = Math.max(0.15, t.water - 0.14);
+          });
+          setFeedback("EMERGENCY SLUICE FLUSH! All Gates Opened", "#7fd4ff");
+        } else {
+          setFeedback(`Emergency Sluice Cooling (${monsoon.emergencyCooldown.toFixed(1)}s)`, "#ffb347");
+        }
       } else if (code === "Space") {
         triggerHypsometerReading();
       }
@@ -685,6 +711,32 @@
       hypsometer.feedbackTimer = Math.max(0, hypsometer.feedbackTimer - dt);
     }
 
+    // Monsoon surge countdown, active surge, recovery period & emergency cooldown
+    if (monsoon.emergencyCooldown > 0) {
+      monsoon.emergencyCooldown = Math.max(0, monsoon.emergencyCooldown - dt);
+    }
+    if (monsoon.recoveryTimer > 0) {
+      monsoon.recoveryTimer = Math.max(0, monsoon.recoveryTimer - dt);
+    } else if (monsoon.surgeActiveTimer > 0) {
+      monsoon.surgeActiveTimer = Math.max(0, monsoon.surgeActiveTimer - dt);
+      if (monsoon.surgeActiveTimer === 0) {
+        monsoon.recoveryTimer = 6.0;
+        monsoon.surgeCountdown = Math.max(8.0, 15.0 - currentLevel * 1.5);
+        setFeedback("SURGE PASSED — Recovery Period (6s)", "#7ef9c8");
+      }
+    } else {
+      monsoon.surgeCountdown -= dt;
+      if (monsoon.surgeCountdown <= 0) {
+        monsoon.surgeActiveTimer = 3.5;
+        terraces.forEach((t) => {
+          t.flowDir *= -1;
+          t.water = Math.min(0.98, t.water + 0.10);
+          t.pressure = Math.min(1.0, t.pressure + 0.18);
+        });
+        setFeedback("SUDDEN WATER SURGE! Flow Reversed & Pressure Rising!", "#ff6b6b");
+      }
+    }
+
     let moveX = 0;
     if (keys.has("ArrowLeft") || keys.has("KeyA")) moveX -= 1;
     if (keys.has("ArrowRight") || keys.has("KeyD")) moveX += 1;
@@ -841,7 +893,8 @@
         openSum += gate.open;
       }
 
-      t.water += 0.018 * stormIntensity * dt;
+      const surgeMult = monsoon.surgeActiveTimer > 0 ? 1.8 : monsoon.recoveryTimer > 0 ? 0.45 : 1.0;
+      t.water += 0.018 * stormIntensity * surgeMult * dt;
 
       if (openSum > 0.05 && t.water > 0.1) {
         const flow = 0.075 * openSum * dt;
@@ -874,7 +927,11 @@
 
     if (overflowCount > 0) {
       perf.overflowSeconds += dt;
-      player.stability -= overflowCount * 4.5 * dt;
+      monsoon.consecutiveOverflows += dt;
+      const streakMult = 1 + Math.min(1.5, monsoon.consecutiveOverflows * 0.25);
+      player.stability -= overflowCount * 4.5 * streakMult * dt;
+    } else {
+      monsoon.consecutiveOverflows = Math.max(0, monsoon.consecutiveOverflows - dt * 0.5);
     }
 
     spawnBeaconTimer -= dt;
@@ -1309,7 +1366,23 @@
     ctx.fillText("1. W/S & A/D: Move  |  Q/F: Align Puzzle Ring", 36, 132);
     ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
     ctx.fillText("3. Release & Space: Measure  |  G or Click Gate: Sluice", 36, 168);
-    ctx.fillText("4. R: Restart  |  2: Lvl 2  |  3: Lvl 3  |  4: Lvl 4", 36, 186);
+    ctx.fillText("4. R: Restart | X: Emergency Sluice | 2-4: Levels", 36, 186);
+
+    // Surge / Recovery warning badge
+    ctx.fillStyle = monsoon.surgeActiveTimer > 0
+      ? "#ff6b6b"
+      : monsoon.recoveryTimer > 0
+        ? "#7ef9c8"
+        : monsoon.surgeCountdown < 4.0
+          ? "#ffb347"
+          : "#bfe9ff";
+    ctx.font = "700 12px Segoe UI, sans-serif";
+    const surgeLabel = monsoon.surgeActiveTimer > 0
+      ? `SURGE ACTIVE: ${monsoon.surgeActiveTimer.toFixed(1)}s`
+      : monsoon.recoveryTimer > 0
+        ? `RECOVERY: ${monsoon.recoveryTimer.toFixed(1)}s`
+        : `Next Surge: ${monsoon.surgeCountdown.toFixed(1)}s`;
+    ctx.fillText(surgeLabel, 240, 44);
 
     const px = WIDTH - 260;
     const py = 18;
