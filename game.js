@@ -37,7 +37,8 @@
     { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
   ];
 
-  // Coupled gears & puzzle rings linked to hypsometer mechanics
+  // Coupled gears & puzzle rings with different starting rotation positions
+  const START_RING_ANGLES = [0.9, -1.3, 1.8, -0.7];
   const gears = terraces.map((t, idx) => ({
     id: idx,
     x: t.xMin + 95,
@@ -46,8 +47,16 @@
     teeth: idx % 2 === 0 ? 10 : 8,
     angle: 0,
     angularVel: 0,
+    ringAngle: START_RING_ANGLES[idx],
+    ringAligned: false,
     active: false,
   }));
+
+  function normalizeAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
 
   const LEVEL_CONFIG = {
     1: {
@@ -195,9 +204,11 @@
       t.measured = false;
     });
 
-    gears.forEach((g) => {
+    gears.forEach((g, idx) => {
       g.angle = 0;
       g.angularVel = 0;
+      g.ringAngle = START_RING_ANGLES[idx];
+      g.ringAligned = false;
       g.active = false;
     });
 
@@ -337,7 +348,13 @@
     player.readingTimer = 0.35;
 
     const t = terraces[player.tier];
+    const g = gears[player.tier];
+
     if (hypsometer.state === "BOILING") {
+      if (!g.ringAligned) {
+        setFeedback("ALIGN PUZZLE RING! Hold Q/F to Align Gear", "#ffb347");
+        return;
+      }
       hypsometer.state = "MEASURED";
       hypsometer.measuredTimer = 2.2;
       hypsometer.wasBoiling = false;
@@ -348,9 +365,8 @@
         hypsometer.prevElevationM !== null ? Math.abs(t.elevationM - hypsometer.prevElevationM) : null;
       hypsometer.lastPressureHpa = getPressureHpa(t.elevationM);
 
-      // Impulse momentum to the active terrace gear
-      gears[player.tier].angularVel = 7.5;
-      gears[player.tier].active = true;
+      g.angularVel = 7.5;
+      g.active = true;
 
       if (!t.measured) {
         t.measured = true;
@@ -566,11 +582,15 @@
       if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
-    // Coupled gears: heating drives active gear, which transfers momentum to neighboring puzzle rings
-    if (hypsometer.heating) {
-      gears[player.tier].angularVel = Math.min(6.0, gears[player.tier].angularVel + 8.0 * dt);
-      gears[player.tier].active = true;
+    // Coupled gears & puzzle ring alignment (Q = CCW, F = CW)
+    if (keys.has("KeyQ")) {
+      gears[player.tier].angularVel = -3.2;
+    } else if (keys.has("KeyF")) {
+      gears[player.tier].angularVel = 3.2;
+    } else if (hypsometer.heating) {
+      gears[player.tier].angularVel = Math.min(5.5, gears[player.tier].angularVel + 7.5 * dt);
     }
+
     for (let i = 0; i < gears.length; i++) {
       const g = gears[i];
       if (i > 0) {
@@ -582,7 +602,9 @@
         g.angularVel += diff * Math.min(1, dt * 3.5);
       }
       g.angle += g.angularVel * dt;
-      g.angularVel *= Math.max(0, 1 - 1.4 * dt);
+      g.ringAngle = normalizeAngle(g.ringAngle + g.angularVel * 0.55 * dt);
+      g.ringAligned = Math.abs(g.ringAngle) < 0.38;
+      g.angularVel *= Math.max(0, 1 - 1.5 * dt);
       g.active = Math.abs(g.angularVel) > 0.25;
     }
 
@@ -645,7 +667,6 @@
   }
 
   function drawCoupledGears() {
-    // Connection indicators between neighboring gears / puzzle rings
     for (let i = 0; i < gears.length - 1; i++) {
       const g1 = gears[i];
       const g2 = gears[i + 1];
@@ -661,8 +682,29 @@
       ctx.restore();
     }
 
-    // Draw each toothed gear
     for (const g of gears) {
+      // Outer puzzle ring with alignment notch
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.strokeStyle = g.ringAligned ? "#7ef9c8" : "rgba(255, 179, 71, 0.65)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, g.radius + 7, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Fixed top target notch
+      ctx.fillStyle = "#7ef9c8";
+      ctx.fillRect(-2, -g.radius - 11, 4, 5);
+
+      // Rotating ring indicator dot
+      ctx.rotate(g.ringAngle);
+      ctx.fillStyle = g.ringAligned ? "#7ef9c8" : "#ffb347";
+      ctx.beginPath();
+      ctx.arc(0, -g.radius - 7, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Inner toothed gear
       ctx.save();
       ctx.translate(g.x, g.y);
       ctx.rotate(g.angle);
@@ -960,7 +1002,7 @@
 
     ctx.fillStyle = "#dcebe6";
     ctx.font = "12px Segoe UI, sans-serif";
-    ctx.fillText("1. W/S & A/D: Visit each terrace tier", 36, 132);
+    ctx.fillText("1. W/S & A/D: Move  |  Q/F: Align Puzzle Ring", 36, 132);
     ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
     ctx.fillText("3. Release & Space: Measure  |  G or Click Gate: Sluice", 36, 168);
     ctx.fillText("4. R: Restart  |  2: Jump to Level 2", 36, 186);
@@ -969,7 +1011,7 @@
     const py = 18;
     ctx.fillStyle = "rgba(10, 22, 26, 0.80)";
     ctx.beginPath();
-    ctx.roundRect(px, py, 240, 212, 10);
+    ctx.roundRect(px, py, 240, 228, 10);
     ctx.fill();
 
     ctx.fillStyle = "#e8f3ee";
@@ -1049,12 +1091,14 @@
         ctx.fillText(`Height Diff (ΔH): ${hypsometer.lastDeltaM}m`, px + 56, py + 146);
       }
     }
-    ctx.fillStyle = gears[player.tier].active ? "#f2b84b" : "#9ab8b0";
-    ctx.font = "11px Segoe UI, sans-serif";
-    ctx.fillText(`Gear Momentum: ${Math.abs(gears[player.tier].angularVel * 10).toFixed(0)} RPM`, px + 56, py + 166);
+    const curGear = gears[player.tier];
+    ctx.fillStyle = curGear.ringAligned ? "#7ef9c8" : "#ffb347";
+    ctx.font = "600 11px Segoe UI, sans-serif";
+    ctx.fillText(`Ring: ${curGear.ringAligned ? "ALIGNED (Ready)" : "UNALIGNED (Q/F)"}`, px + 56, py + 166);
+    ctx.fillStyle = curGear.active ? "#f2b84b" : "#9ab8b0";
+    ctx.fillText(`Gear Momentum: ${Math.abs(curGear.angularVel * 10).toFixed(0)} RPM`, px + 56, py + 184);
     ctx.fillStyle = "#9ab8b0";
-    ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 184);
-    ctx.fillText("Space in Green Zone: Measure", px + 56, py + 200);
+    ctx.fillText("Hold H/E: Heat | Space: Measure", px + 56, py + 202);
 
     if (hypsometer.feedbackTimer > 0 && hypsometer.feedbackText) {
       ctx.save();
@@ -1090,7 +1134,7 @@
 
     ctx.fillStyle = "#9ab8b0";
     ctx.font = "16px Segoe UI, sans-serif";
-    ctx.fillText("Controls: A/D & W/S to move  |  Hold H/E to Heat  |  Space to Measure  |  G/Click Gate: Sluice  |  R: Restart", WIDTH / 2, HEIGHT / 2 + 106);
+    ctx.fillText("Controls: A/D & W/S to move  |  Q/F: Align Ring  |  Hold H/E: Heat  |  Space: Measure  |  G: Sluice  |  R: Restart", WIDTH / 2, HEIGHT / 2 + 106);
     ctx.textAlign = "left";
   }
 
