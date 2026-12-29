@@ -30,10 +30,10 @@
 
   // Terrace definitions (4 calm hillside paddy tiers for Level 1)
   const terraces = [
-    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.35, sluiceX: 340, sluiceOpen: 0, shaftX: 920, measured: false },
-    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.38, sluiceX: 820, sluiceOpen: 0, shaftX: 280, measured: false },
-    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.35, sluiceX: 460, sluiceOpen: 0, shaftX: 990, measured: false },
-    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, sluiceX: 740, sluiceOpen: 0, shaftX: null, measured: false },
+    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.35, sluiceX: 340, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 920, measured: false },
+    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.38, sluiceX: 820, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 280, measured: false },
+    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.35, sluiceX: 460, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 990, measured: false },
+    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
   ];
 
   // Player (Monsoon Surveyor)
@@ -153,6 +153,7 @@
     terraces.forEach((t, idx) => {
       t.water = 0.35 + (idx % 2) * 0.05;
       t.sluiceOpen = 0;
+      t.sluiceTargetOpen = false;
       t.measured = false;
     });
 
@@ -208,6 +209,15 @@
     keys.delete(e.code);
   });
 
+  function toggleSluiceGate(t) {
+    t.sluiceTargetOpen = !t.sluiceTargetOpen;
+    createSplashBurst(t.sluiceX, t.y + 8, "#8fd8ff", 10);
+    setFeedback(
+      `${t.name} Sluice ${t.sluiceTargetOpen ? "OPENED" : "CLOSED"}`,
+      t.sluiceTargetOpen ? "#8fd8ff" : "#f2b84b"
+    );
+  }
+
   function handleKeyPress(code) {
     if (code === "KeyR") {
       resetGame();
@@ -228,6 +238,9 @@
         moveTier(-1);
       } else if (code === "ArrowDown" || code === "KeyS") {
         moveTier(1);
+      } else if (code === "KeyG") {
+        const t = terraces[player.tier];
+        toggleSluiceGate(t);
       } else if (code === "Space") {
         triggerHypsometerReading();
       }
@@ -297,13 +310,7 @@
 
     if (!hit) {
       t.water = Math.max(0.2, t.water - 0.06);
-      if (Math.abs(player.x - t.sluiceX) < 90) {
-        t.sluiceOpen = 1.0;
-        t.water = Math.max(0.2, t.water - 0.12);
-        createSplashBurst(t.sluiceX, t.y + 8, "#8fd8ff", 12);
-      } else {
-        createSplashBurst(player.x, player.y - 10, "#bfe9ff", 7);
-      }
+      createSplashBurst(player.x, player.y - 10, "#bfe9ff", 7);
     }
   }
 
@@ -361,13 +368,24 @@
         gameState = STATE.PLAYING;
         return;
       }
-      for (let i = 0; i < terraces.length; i++) {
-        const t = terraces[i];
-        if (Math.abs(mouse.y - t.y) < 42) {
-          player.tier = i;
-          player.x = Math.max(t.xMin + 30, Math.min(t.xMax - 30, mouse.x));
-          triggerHypsometerReading();
+      // Check if clicking directly on a sluice gate
+      let toggledGate = false;
+      for (const t of terraces) {
+        if (Math.abs(mouse.x - t.sluiceX) < 28 && Math.abs(mouse.y - t.y) < 32) {
+          toggleSluiceGate(t);
+          toggledGate = true;
           break;
+        }
+      }
+      if (!toggledGate) {
+        for (let i = 0; i < terraces.length; i++) {
+          const t = terraces[i];
+          if (Math.abs(mouse.y - t.y) < 42) {
+            player.tier = i;
+            player.x = Math.max(t.xMin + 30, Math.min(t.xMax - 30, mouse.x));
+            triggerHypsometerReading();
+            break;
+          }
         }
       }
     }
@@ -434,7 +452,6 @@
       }
     }
 
-    // Track timing window while in BOILING state
     if (hypsometer.state === "BOILING") {
       if (!hypsometer.wasBoiling) {
         hypsometer.wasBoiling = true;
@@ -465,13 +482,24 @@
       if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
+    // Sluice gate animations & water movement between terrace channels
     let overflowCount = 0;
-    for (const t of terraces) {
-      if (t.sluiceOpen > 0) {
-        t.sluiceOpen = Math.max(0, t.sluiceOpen - dt * 0.45);
-      }
+    for (let i = 0; i < terraces.length; i++) {
+      const t = terraces[i];
+      const target = t.sluiceTargetOpen ? 1 : 0;
+      t.sluiceOpen += (target - t.sluiceOpen) * Math.min(1, dt * 8);
+
       t.water += 0.012 * stormIntensity * dt;
-      if (t.water > 1.0) {
+
+      if (t.sluiceOpen > 0.05 && t.water > 0.1) {
+        const flow = 0.055 * t.sluiceOpen * dt;
+        t.water = Math.max(0.1, t.water - flow);
+        if (i < terraces.length - 1) {
+          terraces[i + 1].water = Math.min(1.0, terraces[i + 1].water + flow * 0.75);
+        }
+      }
+
+      if (t.water >= 1.0) {
         t.water = 1.0;
         overflowCount++;
       }
@@ -547,7 +575,7 @@
       ctx.closePath();
       ctx.fill();
 
-      const waterColor = t.water > 0.85 ? "rgba(96, 185, 214, 0.62)" : "rgba(72, 152, 168, 0.48)";
+      const waterColor = t.water > 0.85 ? "rgba(96, 185, 214, 0.68)" : "rgba(72, 152, 168, 0.48)";
       ctx.fillStyle = waterColor;
       ctx.fillRect(t.xMin, t.y - 12, t.xMax - t.xMin, 14);
 
@@ -615,17 +643,30 @@
       ctx.fillStyle = t.measured ? "#7ef9c8" : "#ff785a";
       ctx.fillRect(platX - 3, t.y - 8 - baroLevel, 6, baroLevel);
 
-      // Wooden sluice gate
+      // Controllable Wooden Sluice Gate with animation
       const lift = t.sluiceOpen * 16;
       ctx.fillStyle = "#5c3d24";
-      ctx.fillRect(t.sluiceX - 18, t.y - 26, 5, 32);
-      ctx.fillRect(t.sluiceX + 13, t.y - 26, 5, 32);
+      ctx.fillRect(t.sluiceX - 18, t.y - 28, 5, 34);
+      ctx.fillRect(t.sluiceX + 13, t.y - 28, 5, 34);
       ctx.fillStyle = "#8a5a36";
       ctx.fillRect(t.sluiceX - 13, t.y - 18 - lift, 26, 18);
       if (t.sluiceOpen > 0.05) {
-        ctx.fillStyle = "rgba(130, 218, 248, 0.65)";
-        ctx.fillRect(t.sluiceX - 10, t.y - lift, 20, lift + 10);
+        ctx.fillStyle = "rgba(130, 218, 248, 0.72)";
+        ctx.fillRect(t.sluiceX - 10, t.y - lift, 20, lift + 12);
       }
+      ctx.fillStyle = t.sluiceTargetOpen ? "#8fd8ff" : "#d9c2a3";
+      ctx.font = "600 10px Segoe UI, sans-serif";
+      ctx.fillText(t.sluiceTargetOpen ? "OPEN" : "GATE", t.sluiceX - 14, t.y - 32);
+
+      // Terrace Water Level Indicator
+      const indX = t.xMax - 82;
+      ctx.fillStyle = "rgba(10, 22, 26, 0.75)";
+      ctx.fillRect(indX, t.y - 22, 74, 14);
+      ctx.fillStyle = t.water > 0.85 ? "#ff6b6b" : t.water > 0.65 ? "#ffb347" : "#6fe3b5";
+      ctx.fillRect(indX + 2, t.y - 20, 44 * t.water, 10);
+      ctx.fillStyle = "#e8f3ee";
+      ctx.font = "600 10px Segoe UI, sans-serif";
+      ctx.fillText(`${Math.round(t.water * 100)}%`, indX + 49, t.y - 11);
 
       // Water surface ripples
       ctx.strokeStyle = "rgba(200, 240, 255, 0.25)";
@@ -728,10 +769,9 @@
   }
 
   function drawHUD() {
-    // Top-left Level 1 Progress, Shaft Positions & Tutorial card
     ctx.fillStyle = "rgba(10, 22, 26, 0.78)";
     ctx.beginPath();
-    ctx.roundRect(20, 18, 410, 170, 10);
+    ctx.roundRect(20, 18, 410, 188, 10);
     ctx.fill();
 
     const measuredCount = terraces.filter((tier) => tier.measured).length;
@@ -759,9 +799,9 @@
     ctx.font = "12px Segoe UI, sans-serif";
     ctx.fillText("1. W/S & A/D: Visit each terrace tier", 36, 132);
     ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
-    ctx.fillText("3. Release & press Space: Measure  |  R: Restart", 36, 168);
+    ctx.fillText("3. Release & Space: Measure  |  G or Click Gate: Sluice", 36, 168);
+    ctx.fillText("4. R: Restart Level 1", 36, 186);
 
-    // Top-right Terrace-Slice Hypsometer panel
     const px = WIDTH - 260;
     const py = 18;
     ctx.fillStyle = "rgba(10, 22, 26, 0.80)";
@@ -851,7 +891,6 @@
     ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 166);
     ctx.fillText("Space in Green Zone: Measure", px + 56, py + 182);
 
-    // Center-top measurement timing feedback banner
     if (hypsometer.feedbackTimer > 0 && hypsometer.feedbackText) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, hypsometer.feedbackTimer);
@@ -886,7 +925,7 @@
 
     ctx.fillStyle = "#9ab8b0";
     ctx.font = "16px Segoe UI, sans-serif";
-    ctx.fillText("Controls: A/D & W/S to move  |  Hold H/E to Heat  |  Space to Measure  |  R to Restart", WIDTH / 2, HEIGHT / 2 + 106);
+    ctx.fillText("Controls: A/D & W/S to move  |  Hold H/E to Heat  |  Space to Measure  |  G/Click Gate: Sluice  |  R: Restart", WIDTH / 2, HEIGHT / 2 + 106);
     ctx.textAlign = "left";
   }
 
