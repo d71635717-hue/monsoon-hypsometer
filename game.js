@@ -1,0 +1,578 @@
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const WIDTH = 1280;
+  const HEIGHT = 720;
+
+  // Game states
+  const STATE = {
+    TITLE: "title",
+    PLAYING: "playing",
+    GAMEOVER: "gameover",
+  };
+
+  let gameState = STATE.TITLE;
+  let lastTime = 0;
+  let elapsed = 0;
+
+  // Input state
+  const keys = new Set();
+  const mouse = {
+    x: WIDTH / 2,
+    y: HEIGHT / 2,
+    down: false,
+    clicked: false,
+  };
+
+  // Terrace definitions (4 hillside paddy tiers from top to bottom)
+  const terraces = [
+    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.45, target: 0.55 },
+    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.50, target: 0.60 },
+    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.40, target: 0.55 },
+    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.55, target: 0.60 },
+  ];
+
+  // Player (Monsoon Surveyor)
+  const player = {
+    x: 640,
+    y: terraces[1].y,
+    tier: 1,
+    vx: 0,
+    speed: 310,
+    facing: 1,
+    bob: 0,
+    readingTimer: 0,
+    score: 0,
+    readings: 0,
+    stability: 100,
+  };
+
+  // Raindrops & splashes
+  const raindrops = [];
+  const splashes = [];
+  const clouds = [];
+  const beacons = [];
+
+  let spawnBeaconTimer = 1.2;
+  let stormIntensity = 1.0;
+
+  function initEnvironment() {
+    raindrops.length = 0;
+    splashes.length = 0;
+    clouds.length = 0;
+    beacons.length = 0;
+
+    for (let i = 0; i < 160; i++) {
+      raindrops.push({
+        x: Math.random() * WIDTH,
+        y: Math.random() * HEIGHT,
+        len: 12 + Math.random() * 14,
+        speed: 520 + Math.random() * 280,
+        alpha: 0.22 + Math.random() * 0.35,
+      });
+    }
+
+    for (let i = 0; i < 7; i++) {
+      clouds.push({
+        x: Math.random() * WIDTH,
+        y: 45 + Math.random() * 115,
+        w: 180 + Math.random() * 160,
+        h: 46 + Math.random() * 28,
+        speed: 10 + Math.random() * 16,
+      });
+    }
+  }
+
+  function resetGame() {
+    player.tier = 1;
+    player.x = 640;
+    player.y = terraces[1].y;
+    player.vx = 0;
+    player.facing = 1;
+    player.readingTimer = 0;
+    player.score = 0;
+    player.readings = 0;
+    player.stability = 100;
+    stormIntensity = 1.0;
+    spawnBeaconTimer = 0.8;
+    beacons.length = 0;
+    splashes.length = 0;
+
+    terraces.forEach((t, idx) => {
+      t.water = 0.45 + (idx % 2) * 0.08;
+    });
+
+    spawnBeacon();
+  }
+
+  function spawnBeacon() {
+    const tier = Math.floor(Math.random() * terraces.length);
+    const t = terraces[tier];
+    const x = t.xMin + 90 + Math.random() * (t.xMax - t.xMin - 180);
+    beacons.push({
+      tier,
+      x,
+      y: t.y,
+      radius: 22,
+      life: 11.0,
+      maxLife: 11.0,
+      pulse: Math.random() * Math.PI * 2,
+    });
+  }
+
+  // Convert client mouse coordinates to 1280x720 canvas coordinates
+  function updateMousePos(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = WIDTH / rect.width;
+    const scaleY = HEIGHT / rect.height;
+    mouse.x = (e.clientX - rect.left) * scaleX;
+    mouse.y = (e.clientY - rect.top) * scaleY;
+  }
+
+  canvas.addEventListener("mousemove", updateMousePos);
+  canvas.addEventListener("mousedown", (e) => {
+    updateMousePos(e);
+    mouse.down = true;
+    mouse.clicked = true;
+  });
+  window.addEventListener("mouseup", () => {
+    mouse.down = false;
+  });
+
+  window.addEventListener("keydown", (e) => {
+    const code = e.code;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+      e.preventDefault();
+    }
+
+    if (!keys.has(code)) {
+      keys.add(code);
+      handleKeyPress(code);
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    keys.delete(e.code);
+  });
+
+  function handleKeyPress(code) {
+    if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
+      if (code === "Space" || code === "Enter") {
+        resetGame();
+        gameState = STATE.PLAYING;
+      }
+      return;
+    }
+
+    if (gameState === STATE.PLAYING) {
+      if (code === "ArrowUp" || code === "KeyW") {
+        moveTier(-1);
+      } else if (code === "ArrowDown" || code === "KeyS") {
+        moveTier(1);
+      } else if (code === "Space") {
+        triggerHypsometerReading();
+      }
+    }
+  }
+
+  function moveTier(delta) {
+    const nextTier = Math.max(0, Math.min(terraces.length - 1, player.tier + delta));
+    if (nextTier !== player.tier) {
+      player.tier = nextTier;
+      const t = terraces[player.tier];
+      player.x = Math.max(t.xMin + 30, Math.min(t.xMax - 30, player.x));
+    }
+  }
+
+  function triggerHypsometerReading() {
+    if (player.readingTimer > 0) return;
+    player.readingTimer = 0.35;
+
+    // Check if near any beacon
+    let hit = false;
+    for (let i = beacons.length - 1; i >= 0; i--) {
+      const b = beacons[i];
+      if (b.tier === player.tier && Math.abs(b.x - player.x) < 58) {
+        beacons.splice(i, 1);
+        player.readings += 1;
+        player.score += Math.round(120 * stormIntensity);
+        player.stability = Math.min(100, player.stability + 6);
+        terraces[b.tier].water = Math.max(0.25, terraces[b.tier].water - 0.14);
+        createSplashBurst(b.x, b.y - 12, "#8ef7d1", 14);
+        hit = true;
+        break;
+      }
+    }
+
+    if (!hit) {
+      // General terrace drainage / pressure check
+      const t = terraces[player.tier];
+      t.water = Math.max(0.2, t.water - 0.06);
+      createSplashBurst(player.x, player.y - 10, "#bfe9ff", 7);
+    }
+  }
+
+  function createSplashBurst(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      const angle = -Math.PI * Math.random();
+      const speed = 60 + Math.random() * 140;
+      splashes.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.45 + Math.random() * 0.25,
+        maxLife: 0.7,
+        color,
+      });
+    }
+  }
+
+  function update(dt) {
+    elapsed += dt;
+
+    // Clouds & rain always animate
+    for (const c of clouds) {
+      c.x += c.speed * dt;
+      if (c.x - c.w > WIDTH + 60) {
+        c.x = -c.w - 40;
+      }
+    }
+
+    for (const r of raindrops) {
+      r.x -= 95 * stormIntensity * dt;
+      r.y += r.speed * stormIntensity * dt;
+      if (r.y > HEIGHT) {
+        r.y = -20;
+        r.x = Math.random() * (WIDTH + 160);
+      }
+      if (r.x < -20) {
+        r.x = WIDTH + 20;
+      }
+    }
+
+    for (let i = splashes.length - 1; i >= 0; i--) {
+      const s = splashes[i];
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 320 * dt;
+      s.life -= dt;
+      if (s.life <= 0) splashes.splice(i, 1);
+    }
+
+    if (mouse.clicked) {
+      mouse.clicked = false;
+      if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
+        resetGame();
+        gameState = STATE.PLAYING;
+        return;
+      }
+      // Clicking on a terrace in PLAYING mode moves/triggers reading if close
+      for (let i = 0; i < terraces.length; i++) {
+        const t = terraces[i];
+        if (Math.abs(mouse.y - t.y) < 42) {
+          player.tier = i;
+          player.x = Math.max(t.xMin + 30, Math.min(t.xMax - 30, mouse.x));
+          triggerHypsometerReading();
+          break;
+        }
+      }
+    }
+
+    if (gameState !== STATE.PLAYING) return;
+
+    // Gradually increase monsoon intensity
+    stormIntensity = Math.min(2.1, 1.0 + elapsed * 0.015);
+
+    // Horizontal movement
+    let moveX = 0;
+    if (keys.has("ArrowLeft") || keys.has("KeyA")) moveX -= 1;
+    if (keys.has("ArrowRight") || keys.has("KeyD")) moveX += 1;
+
+    if (moveX !== 0) {
+      player.facing = moveX;
+      player.bob += dt * 12;
+    }
+
+    const currentTerrace = terraces[player.tier];
+    player.x += moveX * player.speed * dt;
+    player.x = Math.max(currentTerrace.xMin + 28, Math.min(currentTerrace.xMax - 28, player.x));
+    player.y += (currentTerrace.y - player.y) * Math.min(1, dt * 14);
+
+    if (player.readingTimer > 0) {
+      player.readingTimer = Math.max(0, player.readingTimer - dt);
+    }
+
+    // Terrace water rises with monsoon rain
+    let overflowCount = 0;
+    for (const t of terraces) {
+      t.water += 0.022 * stormIntensity * dt;
+      if (t.water > 1.0) {
+        t.water = 1.0;
+        overflowCount++;
+      }
+    }
+
+    if (overflowCount > 0) {
+      player.stability -= overflowCount * 4.5 * dt;
+    }
+
+    // Spawn hypsometer survey beacons
+    spawnBeaconTimer -= dt;
+    if (spawnBeaconTimer <= 0 && beacons.length < 4) {
+      spawnBeacon();
+      spawnBeaconTimer = Math.max(1.4, 3.2 - stormIntensity * 0.6);
+    }
+
+    for (let i = beacons.length - 1; i >= 0; i--) {
+      const b = beacons[i];
+      b.life -= dt;
+      b.pulse += dt * 5;
+      if (b.life <= 0) {
+        beacons.splice(i, 1);
+        player.stability -= 8;
+      }
+    }
+
+    if (player.stability <= 0) {
+      player.stability = 0;
+      gameState = STATE.GAMEOVER;
+    }
+  }
+
+  function drawBackground() {
+    // Monsoon sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+    sky.addColorStop(0, "#132933");
+    sky.addColorStop(0.45, "#234954");
+    sky.addColorStop(1, "#183329");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    // Distant misty mountains
+    ctx.fillStyle = "#1b3a42";
+    ctx.beginPath();
+    ctx.moveTo(0, 260);
+    ctx.lineTo(180, 145);
+    ctx.lineTo(390, 215);
+    ctx.lineTo(620, 120);
+    ctx.lineTo(860, 200);
+    ctx.lineTo(1090, 130);
+    ctx.lineTo(WIDTH, 210);
+    ctx.lineTo(WIDTH, HEIGHT);
+    ctx.lineTo(0, HEIGHT);
+    ctx.closePath();
+    ctx.fill();
+
+    // Drifting monsoon clouds
+    for (const c of clouds) {
+      ctx.fillStyle = "rgba(205, 228, 236, 0.14)";
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, c.w * 0.5, c.h * 0.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(c.x - c.w * 0.25, c.y + 8, c.w * 0.32, c.h * 0.38, 0, 0, Math.PI * 2);
+      ctx.ellipse(c.x + c.w * 0.25, c.y + 6, c.w * 0.34, c.h * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Hillside paddy terraces
+    for (let i = 0; i < terraces.length; i++) {
+      const t = terraces[i];
+      const nextY = i < terraces.length - 1 ? terraces[i + 1].y : HEIGHT;
+
+      // Earthy terrace wall / embankment
+      ctx.fillStyle = i % 2 === 0 ? "#2c4b33" : "#25412c";
+      ctx.beginPath();
+      ctx.moveTo(t.xMin - 40, t.y);
+      ctx.lineTo(t.xMax + 40, t.y);
+      ctx.lineTo(t.xMax + 70, nextY);
+      ctx.lineTo(t.xMin - 70, nextY);
+      ctx.closePath();
+      ctx.fill();
+
+      // Paddy water surface
+      const waterColor = t.water > 0.85 ? "rgba(96, 185, 214, 0.62)" : "rgba(72, 152, 168, 0.48)";
+      ctx.fillStyle = waterColor;
+      ctx.fillRect(t.xMin, t.y - 12, t.xMax - t.xMin, 14);
+
+      // Terrace lip / walking path
+      ctx.fillStyle = "#486b42";
+      ctx.fillRect(t.xMin - 10, t.y - 4, t.xMax - t.xMin + 20, 8);
+
+      // Swaying rice stalks along the terrace
+      ctx.strokeStyle = "#76b852";
+      ctx.lineWidth = 2;
+      const sway = Math.sin(elapsed * 2.6 + i) * 4;
+      for (let rx = t.xMin + 18; rx < t.xMax - 18; rx += 26) {
+        ctx.beginPath();
+        ctx.moveTo(rx, t.y - 4);
+        ctx.quadraticCurveTo(rx + sway * 0.5, t.y - 16, rx + sway, t.y - 24);
+        ctx.stroke();
+      }
+    }
+  }
+
+  function drawBeacons() {
+    for (const b of beacons) {
+      const pulseR = b.radius + Math.sin(b.pulse) * 4;
+      const ratio = b.life / b.maxLife;
+
+      ctx.save();
+      ctx.strokeStyle = ratio < 0.3 ? "#ff8a7a" : "#7ef9c8";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y - 24, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(126, 249, 200, 0.22)";
+      ctx.beginPath();
+      ctx.arc(b.x, b.y - 24, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hypsometer tripod icon
+      ctx.strokeStyle = "#e8f3ee";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y - 34);
+      ctx.lineTo(b.x - 8, b.y - 6);
+      ctx.moveTo(b.x, b.y - 34);
+      ctx.lineTo(b.x + 8, b.y - 6);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawPlayer() {
+    const bobOffset = Math.sin(player.bob) * 2.5;
+    const px = player.x;
+    const py = player.y - 6 + bobOffset;
+
+    ctx.save();
+
+    // Surveyor raincoat body
+    ctx.fillStyle = "#f2b84b";
+    ctx.beginPath();
+    ctx.roundRect(px - 12, py - 34, 24, 28, 6);
+    ctx.fill();
+
+    // Bamboo/rain hat
+    ctx.fillStyle = "#d99b38";
+    ctx.beginPath();
+    ctx.moveTo(px - 18, py - 36);
+    ctx.lineTo(px, py - 48);
+    ctx.lineTo(px + 18, py - 36);
+    ctx.closePath();
+    ctx.fill();
+
+    // Hypsometer brass cylinder aimed toward mouse
+    const angle = Math.atan2(mouse.y - (py - 22), mouse.x - px);
+    ctx.translate(px, py - 22);
+    ctx.rotate(angle);
+    ctx.fillStyle = player.readingTimer > 0 ? "#8ef7d1" : "#cfd8dc";
+    ctx.fillRect(6, -3, 20, 6);
+    ctx.restore();
+  }
+
+  function drawRainAndSplashes() {
+    ctx.strokeStyle = "rgba(198, 232, 245, 0.38)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (const r of raindrops) {
+      ctx.moveTo(r.x, r.y);
+      ctx.lineTo(r.x - 4, r.y + r.len);
+    }
+    ctx.stroke();
+
+    for (const s of splashes) {
+      ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawHUD() {
+    // Top-left status card
+    ctx.fillStyle = "rgba(10, 22, 26, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(20, 18, 330, 84, 10);
+    ctx.fill();
+
+    ctx.fillStyle = "#e8f3ee";
+    ctx.font = "600 18px Segoe UI, sans-serif";
+    ctx.fillText(`Score: ${player.score}   Readings: ${player.readings}`, 36, 46);
+
+    // Terrace stability bar
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    ctx.fillRect(36, 62, 290, 14);
+    ctx.fillStyle = player.stability > 35 ? "#6fe3b5" : "#ff7a6b";
+    ctx.fillRect(36, 62, 290 * (player.stability / 100), 14);
+
+    ctx.fillStyle = "#b8d4cc";
+    ctx.font = "12px Segoe UI, sans-serif";
+    const t = terraces[player.tier];
+    ctx.fillText(`Tier: ${t.name} (${t.elevationM}m)  |  Storm: ${stormIntensity.toFixed(1)}x`, 36, 92);
+  }
+
+  function drawOverlay(title, subtitle, prompt) {
+    ctx.fillStyle = "rgba(8, 18, 22, 0.74)";
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#8ef7d1";
+    ctx.font = "700 54px Segoe UI, sans-serif";
+    ctx.fillText(title, WIDTH / 2, HEIGHT / 2 - 55);
+
+    ctx.fillStyle = "#dcebe6";
+    ctx.font = "22px Segoe UI, sans-serif";
+    ctx.fillText(subtitle, WIDTH / 2, HEIGHT / 2 + 2);
+
+    ctx.fillStyle = "#f2b84b";
+    ctx.font = "600 20px Segoe UI, sans-serif";
+    ctx.fillText(prompt, WIDTH / 2, HEIGHT / 2 + 56);
+
+    ctx.fillStyle = "#9ab8b0";
+    ctx.font = "16px Segoe UI, sans-serif";
+    ctx.fillText("Controls: A/D or Left/Right to walk  |  W/S or Up/Down to switch terraces  |  Space or Click to measure", WIDTH / 2, HEIGHT / 2 + 106);
+    ctx.textAlign = "left";
+  }
+
+  function render() {
+    drawBackground();
+    drawBeacons();
+    drawPlayer();
+    drawRainAndSplashes();
+
+    if (gameState === STATE.PLAYING) {
+      drawHUD();
+    } else if (gameState === STATE.TITLE) {
+      drawOverlay(
+        "MONSOON HYPSOMETER",
+        "Measure hillside terrace elevations and keep the paddy tiers from overflowing.",
+        "Press SPACE or Click to Start"
+      );
+    } else if (gameState === STATE.GAMEOVER) {
+      drawOverlay(
+        "TERRACES OVERFLOWED",
+        `Final Score: ${player.score}  |  Hypsometer Readings: ${player.readings}`,
+        "Press SPACE or Click to Play Again"
+      );
+    }
+  }
+
+  function loop(timestamp) {
+    const dt = Math.min(0.05, (timestamp - lastTime) / 1000 || 0);
+    lastTime = timestamp;
+
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  initEnvironment();
+  requestAnimationFrame(loop);
+})();
