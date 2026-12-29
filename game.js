@@ -29,10 +29,10 @@
 
   // Terrace definitions (4 hillside paddy tiers from top to bottom)
   const terraces = [
-    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.45, target: 0.55 },
-    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.50, target: 0.60 },
-    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.40, target: 0.55 },
-    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.55, target: 0.60 },
+    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.45, target: 0.55, sluiceX: 340, sluiceOpen: 0, shaftX: 920 },
+    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.50, target: 0.60, sluiceX: 820, sluiceOpen: 0, shaftX: 280 },
+    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.40, target: 0.55, sluiceX: 460, sluiceOpen: 0, shaftX: 990 },
+    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.55, target: 0.60, sluiceX: 740, sluiceOpen: 0, shaftX: null },
   ];
 
   // Player (Monsoon Surveyor)
@@ -208,10 +208,16 @@
     }
 
     if (!hit) {
-      // General terrace drainage / pressure check
+      // General terrace drainage / pressure check & open nearby wooden sluice gate
       const t = terraces[player.tier];
       t.water = Math.max(0.2, t.water - 0.06);
-      createSplashBurst(player.x, player.y - 10, "#bfe9ff", 7);
+      if (Math.abs(player.x - t.sluiceX) < 90) {
+        t.sluiceOpen = 1.0;
+        t.water = Math.max(0.2, t.water - 0.12);
+        createSplashBurst(t.sluiceX, t.y + 8, "#8fd8ff", 12);
+      } else {
+        createSplashBurst(player.x, player.y - 10, "#bfe9ff", 7);
+      }
     }
   }
 
@@ -306,9 +312,12 @@
       player.readingTimer = Math.max(0, player.readingTimer - dt);
     }
 
-    // Terrace water rises with monsoon rain
+    // Terrace water rises with monsoon rain & sluice gates gradually close
     let overflowCount = 0;
     for (const t of terraces) {
+      if (t.sluiceOpen > 0) {
+        t.sluiceOpen = Math.max(0, t.sluiceOpen - dt * 0.45);
+      }
       t.water += 0.022 * stormIntensity * dt;
       if (t.water > 1.0) {
         t.water = 1.0;
@@ -400,6 +409,88 @@
       // Terrace lip / walking path
       ctx.fillStyle = "#486b42";
       ctx.fillRect(t.xMin - 10, t.y - 4, t.xMax - t.xMin + 20, 8);
+
+      // Irrigation channel along terrace base
+      ctx.fillStyle = "#1c333b";
+      ctx.fillRect(t.xMin, t.y + 4, t.xMax - t.xMin, 9);
+      ctx.strokeStyle = "rgba(140, 218, 240, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const flowOffset = (elapsed * 70) % 40;
+      for (let cx = t.xMin + flowOffset; cx < t.xMax - 20; cx += 40) {
+        ctx.moveTo(cx, t.y + 8);
+        ctx.lineTo(cx + 16, t.y + 8);
+      }
+      ctx.stroke();
+
+      // Vertical water shaft connecting to the terrace below
+      if (t.shaftX !== null && i < terraces.length - 1) {
+        const shaftW = 28;
+        const shaftH = nextY - t.y;
+        ctx.fillStyle = "#2b383c";
+        ctx.fillRect(t.shaftX - shaftW / 2 - 4, t.y + 4, shaftW + 8, shaftH - 4);
+        ctx.fillStyle = "rgba(92, 186, 222, 0.58)";
+        ctx.fillRect(t.shaftX - shaftW / 2, t.y + 4, shaftW, shaftH - 4);
+
+        // Animated cascading water streaks
+        ctx.strokeStyle = "rgba(215, 246, 255, 0.65)";
+        ctx.lineWidth = 2;
+        const dropOffset = (elapsed * 140) % 28;
+        ctx.beginPath();
+        for (let sy = t.y + 8 + dropOffset; sy < nextY - 8; sy += 28) {
+          ctx.moveTo(t.shaftX - 5, sy);
+          ctx.lineTo(t.shaftX - 5, Math.min(nextY - 4, sy + 12));
+          ctx.moveTo(t.shaftX + 5, sy + 6);
+          ctx.lineTo(t.shaftX + 5, Math.min(nextY - 4, sy + 18));
+        }
+        ctx.stroke();
+
+        // Mist at shaft base
+        ctx.fillStyle = "rgba(210, 242, 250, 0.25)";
+        ctx.beginPath();
+        ctx.ellipse(t.shaftX, nextY - 6, 24 + Math.sin(elapsed * 5) * 4, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Stone platform & Barometric tube on each terrace
+      const platX = t.xMin + 55;
+      ctx.fillStyle = "#627073";
+      ctx.fillRect(platX - 28, t.y - 8, 56, 10);
+      ctx.fillStyle = "#4a5659";
+      ctx.fillRect(platX - 32, t.y + 2, 64, 5);
+
+      // Barometric hypsometer glass tube
+      ctx.fillStyle = "rgba(210, 240, 248, 0.28)";
+      ctx.strokeStyle = "#b8ced4";
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(platX - 5, t.y - 48, 10, 40);
+      ctx.strokeRect(platX - 5, t.y - 48, 10, 40);
+      const baroLevel = Math.max(6, Math.min(34, (1 - i * 0.16) * 32 - stormIntensity * 4));
+      ctx.fillStyle = "#ff785a";
+      ctx.fillRect(platX - 3, t.y - 8 - baroLevel, 6, baroLevel);
+
+      // Wooden sluice gate
+      const lift = t.sluiceOpen * 16;
+      ctx.fillStyle = "#5c3d24";
+      ctx.fillRect(t.sluiceX - 18, t.y - 26, 5, 32);
+      ctx.fillRect(t.sluiceX + 13, t.y - 26, 5, 32);
+      ctx.fillStyle = "#8a5a36";
+      ctx.fillRect(t.sluiceX - 13, t.y - 18 - lift, 26, 18);
+      if (t.sluiceOpen > 0.05) {
+        ctx.fillStyle = "rgba(130, 218, 248, 0.65)";
+        ctx.fillRect(t.sluiceX - 10, t.y - lift, 20, lift + 10);
+      }
+
+      // Animated water surface ripples
+      ctx.strokeStyle = "rgba(200, 240, 255, 0.25)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let wx = t.xMin + 90; wx < t.xMax - 40; wx += 95) {
+        const rx = wx + Math.sin(elapsed * 2 + wx) * 8;
+        ctx.moveTo(rx, t.y - 7);
+        ctx.lineTo(rx + 18, t.y - 7);
+      }
+      ctx.stroke();
 
       // Swaying rice stalks along the terrace
       ctx.strokeStyle = "#76b852";
