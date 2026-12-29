@@ -30,10 +30,10 @@
 
   // Terrace definitions (4 calm hillside paddy tiers for Level 1)
   const terraces = [
-    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.35, sluiceX: 340, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 920, measured: false },
-    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.38, sluiceX: 820, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 280, measured: false },
-    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.35, sluiceX: 460, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 990, measured: false },
-    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
+    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.35, pressure: 0.2, sluiceX: 340, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 920, measured: false },
+    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.38, pressure: 0.22, sluiceX: 820, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 280, measured: false },
+    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.35, pressure: 0.2, sluiceX: 460, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 990, measured: false },
+    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
   ];
 
   // Player (Monsoon Surveyor)
@@ -152,6 +152,7 @@
 
     terraces.forEach((t, idx) => {
       t.water = 0.35 + (idx % 2) * 0.05;
+      t.pressure = 0.2 + idx * 0.02;
       t.sluiceOpen = 0;
       t.sluiceTargetOpen = false;
       t.measured = false;
@@ -212,10 +213,28 @@
   function toggleSluiceGate(t) {
     t.sluiceTargetOpen = !t.sluiceTargetOpen;
     createSplashBurst(t.sluiceX, t.y + 8, "#8fd8ff", 10);
-    setFeedback(
-      `${t.name} Sluice ${t.sluiceTargetOpen ? "OPENED" : "CLOSED"}`,
-      t.sluiceTargetOpen ? "#8fd8ff" : "#f2b84b"
-    );
+
+    const lower = t.id < terraces.length - 1 ? terraces[t.id + 1] : null;
+    if (t.sluiceTargetOpen) {
+      if (lower && lower.water > 0.82) {
+        t.pressure = Math.min(1, t.pressure + 0.18);
+        setFeedback(`FLOOD RISK! ${lower.name} is nearly full!`, "#ff6b6b");
+      } else if (t.water > 0.65) {
+        t.pressure = Math.max(0.1, t.pressure - 0.15);
+        player.stability = Math.min(100, player.stability + 4);
+        setFeedback(`${t.name} Sluice OPENED — Draining (+4 Stability)`, "#7ef9c8");
+      } else {
+        setFeedback(`${t.name} Sluice OPENED`, "#8fd8ff");
+      }
+    } else {
+      if (t.water < 0.45) {
+        t.pressure = Math.max(0.1, t.pressure - 0.1);
+        player.stability = Math.min(100, player.stability + 2);
+        setFeedback(`${t.name} Sluice CLOSED — Stabilized`, "#7ef9c8");
+      } else {
+        setFeedback(`${t.name} Sluice CLOSED`, "#f2b84b");
+      }
+    }
   }
 
   function handleKeyPress(code) {
@@ -368,7 +387,6 @@
         gameState = STATE.PLAYING;
         return;
       }
-      // Check if clicking directly on a sluice gate
       let toggledGate = false;
       for (const t of terraces) {
         if (Math.abs(mouse.x - t.sluiceX) < 28 && Math.abs(mouse.y - t.y) < 32) {
@@ -482,21 +500,32 @@
       if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
-    // Sluice gate animations & water movement between terrace channels
+    // Water overflow, rising levels, channel pressure & sluice control
     let overflowCount = 0;
     for (let i = 0; i < terraces.length; i++) {
       const t = terraces[i];
       const target = t.sluiceTargetOpen ? 1 : 0;
       t.sluiceOpen += (target - t.sluiceOpen) * Math.min(1, dt * 8);
 
-      t.water += 0.012 * stormIntensity * dt;
+      t.water += 0.015 * stormIntensity * dt;
 
       if (t.sluiceOpen > 0.05 && t.water > 0.1) {
-        const flow = 0.055 * t.sluiceOpen * dt;
+        const flow = 0.06 * t.sluiceOpen * dt;
         t.water = Math.max(0.1, t.water - flow);
         if (i < terraces.length - 1) {
-          terraces[i + 1].water = Math.min(1.0, terraces[i + 1].water + flow * 0.75);
+          const lower = terraces[i + 1];
+          lower.water = Math.min(1.0, lower.water + flow * 0.8);
+          if (lower.water > 0.82) {
+            lower.pressure = Math.min(1.0, lower.pressure + 0.08 * dt);
+          }
         }
+      }
+
+      // Channel pressure rises when water is high, and recovers when water is balanced
+      if (t.water > 0.75) {
+        t.pressure = Math.min(1.0, t.pressure + 0.06 * dt);
+      } else {
+        t.pressure = Math.max(0.1, t.pressure - 0.04 * dt);
       }
 
       if (t.water >= 1.0) {
@@ -506,7 +535,7 @@
     }
 
     if (overflowCount > 0) {
-      player.stability -= overflowCount * 3.0 * dt;
+      player.stability -= overflowCount * 4.0 * dt;
     }
 
     spawnBeaconTimer -= dt;
@@ -658,15 +687,23 @@
       ctx.font = "600 10px Segoe UI, sans-serif";
       ctx.fillText(t.sluiceTargetOpen ? "OPEN" : "GATE", t.sluiceX - 14, t.y - 32);
 
-      // Terrace Water Level Indicator
-      const indX = t.xMax - 82;
-      ctx.fillStyle = "rgba(10, 22, 26, 0.75)";
-      ctx.fillRect(indX, t.y - 22, 74, 14);
+      // Terrace Water Level & Channel Pressure Indicator
+      const indX = t.xMax - 122;
+      ctx.fillStyle = "rgba(10, 22, 26, 0.78)";
+      ctx.fillRect(indX, t.y - 24, 114, 18);
       ctx.fillStyle = t.water > 0.85 ? "#ff6b6b" : t.water > 0.65 ? "#ffb347" : "#6fe3b5";
-      ctx.fillRect(indX + 2, t.y - 20, 44 * t.water, 10);
+      ctx.fillRect(indX + 2, t.y - 22, 44 * t.water, 10);
       ctx.fillStyle = "#e8f3ee";
       ctx.font = "600 10px Segoe UI, sans-serif";
-      ctx.fillText(`${Math.round(t.water * 100)}%`, indX + 49, t.y - 11);
+      ctx.fillText(`W:${Math.round(t.water * 100)}% P:${Math.round(t.pressure * 100)}%`, indX + 48, t.y - 12);
+
+      // Warning indicator when water or channel pressure is high
+      if (t.water > 0.78 || t.pressure > 0.70) {
+        const pulse = 0.55 + 0.45 * Math.sin(elapsed * 8);
+        ctx.fillStyle = `rgba(255, 107, 107, ${pulse})`;
+        ctx.font = "700 11px Segoe UI, sans-serif";
+        ctx.fillText(t.water >= 1.0 ? "OVERFLOW!" : "FLOOD RISK!", indX + 18, t.y - 30);
+      }
 
       // Water surface ripples
       ctx.strokeStyle = "rgba(200, 240, 255, 0.25)";
@@ -896,7 +933,7 @@
       ctx.globalAlpha = Math.min(1, hypsometer.feedbackTimer);
       ctx.fillStyle = "rgba(10, 22, 26, 0.85)";
       ctx.beginPath();
-      ctx.roundRect(WIDTH / 2 - 190, 24, 380, 40, 8);
+      ctx.roundRect(WIDTH / 2 - 200, 24, 400, 40, 8);
       ctx.fill();
       ctx.textAlign = "center";
       ctx.fillStyle = hypsometer.feedbackColor;
