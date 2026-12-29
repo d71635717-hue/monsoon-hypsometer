@@ -59,6 +59,8 @@
     heating: false,
     measuredTimer: 0,
     lastElevationM: null,
+    prevElevationM: null,
+    lastDeltaM: null,
     lastPressureHpa: null,
     bubbles: [],
   };
@@ -78,7 +80,7 @@
   const beacons = [];
 
   let spawnBeaconTimer = 1.5;
-  let stormIntensity = 0.7; // Calm terrace area for Level 1
+  let stormIntensity = 0.7;
 
   function initEnvironment() {
     raindrops.length = 0;
@@ -127,6 +129,8 @@
     hypsometer.heating = false;
     hypsometer.measuredTimer = 0;
     hypsometer.lastElevationM = null;
+    hypsometer.prevElevationM = null;
+    hypsometer.lastDeltaM = null;
     hypsometer.lastPressureHpa = null;
     hypsometer.bubbles.length = 0;
 
@@ -231,7 +235,10 @@
     if (hypsometer.state === "BOILING") {
       hypsometer.state = "MEASURED";
       hypsometer.measuredTimer = 2.2;
+      hypsometer.prevElevationM = hypsometer.lastElevationM;
       hypsometer.lastElevationM = t.elevationM;
+      hypsometer.lastDeltaM =
+        hypsometer.prevElevationM !== null ? Math.abs(t.elevationM - hypsometer.prevElevationM) : null;
       hypsometer.lastPressureHpa = getPressureHpa(t.elevationM);
       if (!t.measured) {
         t.measured = true;
@@ -242,7 +249,6 @@
         player.score += 50;
       }
 
-      // Check Level 1 Win Condition: all 4 elevation steps measured
       if (terraces.every((tier) => tier.measured)) {
         gameState = STATE.WIN;
         return;
@@ -360,7 +366,6 @@
       player.readingTimer = Math.max(0, player.readingTimer - dt);
     }
 
-    // Update Terrace-Slice Hypsometer heating, bubbles & measurement states
     const boilPoint = getBoilingPoint(currentTerrace.elevationM);
     const overheatPoint = boilPoint + 3.0;
     hypsometer.heating = keys.has("KeyH") || keys.has("KeyE") || mouse.down;
@@ -391,7 +396,6 @@
       }
     }
 
-    // Animated bubbles inside the barometric tube
     const boilProgress = Math.max(0, (hypsometer.tempC - 60) / (boilPoint - 60));
     if (boilProgress > 0.25 && Math.random() < boilProgress * 0.45) {
       hypsometer.bubbles.push({
@@ -509,7 +513,7 @@
       }
       ctx.stroke();
 
-      // Vertical water shaft
+      // Vertical water shaft with elevation drop label
       if (t.shaftX !== null && i < terraces.length - 1) {
         const shaftW = 28;
         const shaftH = nextY - t.y;
@@ -534,6 +538,11 @@
         ctx.beginPath();
         ctx.ellipse(t.shaftX, nextY - 6, 24 + Math.sin(elapsed * 5) * 4, 8, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        const dropM = t.elevationM - terraces[i + 1].elevationM;
+        ctx.fillStyle = "#bfe9ff";
+        ctx.font = "600 11px Segoe UI, sans-serif";
+        ctx.fillText(`Δ${dropM}m`, t.shaftX + 20, t.y + shaftH * 0.55);
       }
 
       // Stone platform & Barometric tube
@@ -665,10 +674,10 @@
   }
 
   function drawHUD() {
-    // Top-left Level 1 Progress & Tutorial card
+    // Top-left Level 1 Progress, Shaft Positions & Tutorial card
     ctx.fillStyle = "rgba(10, 22, 26, 0.78)";
     ctx.beginPath();
-    ctx.roundRect(20, 18, 370, 148, 10);
+    ctx.roundRect(20, 18, 410, 170, 10);
     ctx.fill();
 
     const measuredCount = terraces.filter((tier) => tier.measured).length;
@@ -676,33 +685,36 @@
     ctx.font = "600 17px Segoe UI, sans-serif";
     ctx.fillText(`LEVEL 1: Calm Terraces  |  Steps: ${measuredCount}/4`, 36, 44);
 
-    // Stability bar
     ctx.fillStyle = "rgba(255,255,255,0.14)";
-    ctx.fillRect(36, 56, 336, 12);
+    ctx.fillRect(36, 56, 376, 12);
     ctx.fillStyle = player.stability > 35 ? "#6fe3b5" : "#ff7a6b";
-    ctx.fillRect(36, 56, 336 * (player.stability / 100), 12);
+    ctx.fillRect(36, 56, 376 * (player.stability / 100), 12);
 
-    // Elevation checklist
     ctx.font = "12px Segoe UI, sans-serif";
     terraces.forEach((tier, idx) => {
       ctx.fillStyle = tier.measured ? "#7ef9c8" : "#9ab8b0";
       const mark = tier.measured ? "[✓]" : "[ ]";
-      ctx.fillText(`${mark} ${tier.elevationM}m`, 36 + idx * 84, 88);
+      ctx.fillText(`${mark} ${tier.elevationM}m`, 36 + idx * 92, 88);
     });
+
+    // Shaft positions & elevation drops
+    ctx.fillStyle = "#bfe9ff";
+    ctx.font = "11px Segoe UI, sans-serif";
+    ctx.fillText("Shafts: x=920 (1420→1360m) | x=280 (1360→1295m) | x=990 (1295→1220m)", 36, 110);
 
     // Tutorial instructions
     ctx.fillStyle = "#dcebe6";
     ctx.font = "12px Segoe UI, sans-serif";
-    ctx.fillText("1. W/S & A/D: Visit each terrace tier", 36, 114);
-    ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 132);
-    ctx.fillText("3. Release & press Space: Measure  |  R: Restart", 36, 150);
+    ctx.fillText("1. W/S & A/D: Visit each terrace tier", 36, 132);
+    ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
+    ctx.fillText("3. Release & press Space: Measure  |  R: Restart", 36, 168);
 
     // Top-right Terrace-Slice Hypsometer panel
     const px = WIDTH - 260;
     const py = 18;
     ctx.fillStyle = "rgba(10, 22, 26, 0.80)";
     ctx.beginPath();
-    ctx.roundRect(px, py, 240, 178, 10);
+    ctx.roundRect(px, py, 240, 194, 10);
     ctx.fill();
 
     ctx.fillStyle = "#e8f3ee";
@@ -774,11 +786,15 @@
     if (hypsometer.lastElevationM !== null) {
       ctx.fillStyle = "#7fd4ff";
       ctx.fillText(`Last: ${hypsometer.lastElevationM}m / ${hypsometer.lastPressureHpa.toFixed(0)} hPa`, px + 56, py + 128);
+      if (hypsometer.lastDeltaM !== null) {
+        ctx.fillStyle = "#7ef9c8";
+        ctx.fillText(`Height Diff (ΔH): ${hypsometer.lastDeltaM}m`, px + 56, py + 146);
+      }
     }
     ctx.fillStyle = "#9ab8b0";
     ctx.font = "11px Segoe UI, sans-serif";
-    ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 148);
-    ctx.fillText("Space in Green Zone: Measure", px + 56, py + 164);
+    ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 166);
+    ctx.fillText("Space in Green Zone: Measure", px + 56, py + 182);
   }
 
   function drawOverlay(title, subtitle, prompt) {
