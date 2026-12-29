@@ -50,6 +50,25 @@
     stability: 100,
   };
 
+  // Terrace-Slice Hypsometer state
+  const hypsometer = {
+    state: "IDLE", // IDLE | HEATING | BOILING | MEASURED
+    tempC: 24.0,
+    ambientC: 24.0,
+    heating: false,
+    measuredTimer: 0,
+    lastElevationM: null,
+    lastPressureHpa: null,
+  };
+
+  function getBoilingPoint(elevationM) {
+    return 100.0 - elevationM * 0.0033;
+  }
+
+  function getPressureHpa(elevationM) {
+    return 1013.25 * Math.pow(1 - 2.25577e-5 * elevationM, 5.25588);
+  }
+
   // Raindrops & splashes
   const raindrops = [];
   const splashes = [];
@@ -101,8 +120,16 @@
     beacons.length = 0;
     splashes.length = 0;
 
+    hypsometer.state = "IDLE";
+    hypsometer.tempC = hypsometer.ambientC;
+    hypsometer.heating = false;
+    hypsometer.measuredTimer = 0;
+    hypsometer.lastElevationM = null;
+    hypsometer.lastPressureHpa = null;
+
     terraces.forEach((t, idx) => {
       t.water = 0.45 + (idx % 2) * 0.08;
+      t.sluiceOpen = 0;
     });
 
     spawnBeacon();
@@ -123,7 +150,6 @@
     });
   }
 
-  // Convert client mouse coordinates to 1280x720 canvas coordinates
   function updateMousePos(e) {
     const rect = canvas.getBoundingClientRect();
     const scaleX = WIDTH / rect.width;
@@ -191,7 +217,15 @@
     if (player.readingTimer > 0) return;
     player.readingTimer = 0.35;
 
-    // Check if near any beacon
+    const t = terraces[player.tier];
+    if (hypsometer.state === "BOILING") {
+      hypsometer.state = "MEASURED";
+      hypsometer.measuredTimer = 2.4;
+      hypsometer.lastElevationM = t.elevationM;
+      hypsometer.lastPressureHpa = getPressureHpa(t.elevationM);
+      player.score += 75;
+    }
+
     let hit = false;
     for (let i = beacons.length - 1; i >= 0; i--) {
       const b = beacons[i];
@@ -208,8 +242,6 @@
     }
 
     if (!hit) {
-      // General terrace drainage / pressure check & open nearby wooden sluice gate
-      const t = terraces[player.tier];
       t.water = Math.max(0.2, t.water - 0.06);
       if (Math.abs(player.x - t.sluiceX) < 90) {
         t.sluiceOpen = 1.0;
@@ -240,7 +272,6 @@
   function update(dt) {
     elapsed += dt;
 
-    // Clouds & rain always animate
     for (const c of clouds) {
       c.x += c.speed * dt;
       if (c.x - c.w > WIDTH + 60) {
@@ -276,7 +307,6 @@
         gameState = STATE.PLAYING;
         return;
       }
-      // Clicking on a terrace in PLAYING mode moves/triggers reading if close
       for (let i = 0; i < terraces.length; i++) {
         const t = terraces[i];
         if (Math.abs(mouse.y - t.y) < 42) {
@@ -290,10 +320,8 @@
 
     if (gameState !== STATE.PLAYING) return;
 
-    // Gradually increase monsoon intensity
     stormIntensity = Math.min(2.1, 1.0 + elapsed * 0.015);
 
-    // Horizontal movement
     let moveX = 0;
     if (keys.has("ArrowLeft") || keys.has("KeyA")) moveX -= 1;
     if (keys.has("ArrowRight") || keys.has("KeyD")) moveX += 1;
@@ -312,7 +340,24 @@
       player.readingTimer = Math.max(0, player.readingTimer - dt);
     }
 
-    // Terrace water rises with monsoon rain & sluice gates gradually close
+    // Update Terrace-Slice Hypsometer heating & measurement states
+    const boilPoint = getBoilingPoint(currentTerrace.elevationM);
+    hypsometer.heating = keys.has("KeyH") || keys.has("KeyE") || mouse.down;
+
+    if (hypsometer.state === "MEASURED") {
+      hypsometer.measuredTimer -= dt;
+      hypsometer.tempC = Math.max(hypsometer.ambientC, hypsometer.tempC - 18 * dt);
+      if (hypsometer.measuredTimer <= 0) {
+        hypsometer.state = "IDLE";
+      }
+    } else if (hypsometer.heating) {
+      hypsometer.tempC = Math.min(boilPoint + 0.5, hypsometer.tempC + 28 * dt);
+      hypsometer.state = hypsometer.tempC >= boilPoint ? "BOILING" : "HEATING";
+    } else {
+      hypsometer.tempC = Math.max(hypsometer.ambientC, hypsometer.tempC - 14 * dt);
+      hypsometer.state = hypsometer.tempC >= boilPoint ? "BOILING" : "IDLE";
+    }
+
     let overflowCount = 0;
     for (const t of terraces) {
       if (t.sluiceOpen > 0) {
@@ -329,7 +374,6 @@
       player.stability -= overflowCount * 4.5 * dt;
     }
 
-    // Spawn hypsometer survey beacons
     spawnBeaconTimer -= dt;
     if (spawnBeaconTimer <= 0 && beacons.length < 4) {
       spawnBeacon();
@@ -353,7 +397,6 @@
   }
 
   function drawBackground() {
-    // Monsoon sky gradient
     const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
     sky.addColorStop(0, "#132933");
     sky.addColorStop(0.45, "#234954");
@@ -361,7 +404,6 @@
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
-    // Distant misty mountains
     ctx.fillStyle = "#1b3a42";
     ctx.beginPath();
     ctx.moveTo(0, 260);
@@ -376,7 +418,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // Drifting monsoon clouds
     for (const c of clouds) {
       ctx.fillStyle = "rgba(205, 228, 236, 0.14)";
       ctx.beginPath();
@@ -386,12 +427,10 @@
       ctx.fill();
     }
 
-    // Hillside paddy terraces
     for (let i = 0; i < terraces.length; i++) {
       const t = terraces[i];
       const nextY = i < terraces.length - 1 ? terraces[i + 1].y : HEIGHT;
 
-      // Earthy terrace wall / embankment
       ctx.fillStyle = i % 2 === 0 ? "#2c4b33" : "#25412c";
       ctx.beginPath();
       ctx.moveTo(t.xMin - 40, t.y);
@@ -401,16 +440,14 @@
       ctx.closePath();
       ctx.fill();
 
-      // Paddy water surface
       const waterColor = t.water > 0.85 ? "rgba(96, 185, 214, 0.62)" : "rgba(72, 152, 168, 0.48)";
       ctx.fillStyle = waterColor;
       ctx.fillRect(t.xMin, t.y - 12, t.xMax - t.xMin, 14);
 
-      // Terrace lip / walking path
       ctx.fillStyle = "#486b42";
       ctx.fillRect(t.xMin - 10, t.y - 4, t.xMax - t.xMin + 20, 8);
 
-      // Irrigation channel along terrace base
+      // Irrigation channel
       ctx.fillStyle = "#1c333b";
       ctx.fillRect(t.xMin, t.y + 4, t.xMax - t.xMin, 9);
       ctx.strokeStyle = "rgba(140, 218, 240, 0.45)";
@@ -423,7 +460,7 @@
       }
       ctx.stroke();
 
-      // Vertical water shaft connecting to the terrace below
+      // Vertical water shaft
       if (t.shaftX !== null && i < terraces.length - 1) {
         const shaftW = 28;
         const shaftH = nextY - t.y;
@@ -432,7 +469,6 @@
         ctx.fillStyle = "rgba(92, 186, 222, 0.58)";
         ctx.fillRect(t.shaftX - shaftW / 2, t.y + 4, shaftW, shaftH - 4);
 
-        // Animated cascading water streaks
         ctx.strokeStyle = "rgba(215, 246, 255, 0.65)";
         ctx.lineWidth = 2;
         const dropOffset = (elapsed * 140) % 28;
@@ -445,21 +481,19 @@
         }
         ctx.stroke();
 
-        // Mist at shaft base
         ctx.fillStyle = "rgba(210, 242, 250, 0.25)";
         ctx.beginPath();
         ctx.ellipse(t.shaftX, nextY - 6, 24 + Math.sin(elapsed * 5) * 4, 8, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Stone platform & Barometric tube on each terrace
+      // Stone platform & Barometric tube
       const platX = t.xMin + 55;
       ctx.fillStyle = "#627073";
       ctx.fillRect(platX - 28, t.y - 8, 56, 10);
       ctx.fillStyle = "#4a5659";
       ctx.fillRect(platX - 32, t.y + 2, 64, 5);
 
-      // Barometric hypsometer glass tube
       ctx.fillStyle = "rgba(210, 240, 248, 0.28)";
       ctx.strokeStyle = "#b8ced4";
       ctx.lineWidth = 1.5;
@@ -481,7 +515,7 @@
         ctx.fillRect(t.sluiceX - 10, t.y - lift, 20, lift + 10);
       }
 
-      // Animated water surface ripples
+      // Water surface ripples
       ctx.strokeStyle = "rgba(200, 240, 255, 0.25)";
       ctx.lineWidth = 1.2;
       ctx.beginPath();
@@ -492,7 +526,7 @@
       }
       ctx.stroke();
 
-      // Swaying rice stalks along the terrace
+      // Swaying rice stalks
       ctx.strokeStyle = "#76b852";
       ctx.lineWidth = 2;
       const sway = Math.sin(elapsed * 2.6 + i) * 4;
@@ -522,7 +556,6 @@
       ctx.arc(b.x, b.y - 24, 10, 0, Math.PI * 2);
       ctx.fill();
 
-      // Hypsometer tripod icon
       ctx.strokeStyle = "#e8f3ee";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -541,14 +574,11 @@
     const py = player.y - 6 + bobOffset;
 
     ctx.save();
-
-    // Surveyor raincoat body
     ctx.fillStyle = "#f2b84b";
     ctx.beginPath();
     ctx.roundRect(px - 12, py - 34, 24, 28, 6);
     ctx.fill();
 
-    // Bamboo/rain hat
     ctx.fillStyle = "#d99b38";
     ctx.beginPath();
     ctx.moveTo(px - 18, py - 36);
@@ -557,7 +587,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // Hypsometer brass cylinder aimed toward mouse
     const angle = Math.atan2(mouse.y - (py - 22), mouse.x - px);
     ctx.translate(px, py - 22);
     ctx.rotate(angle);
@@ -587,7 +616,6 @@
   }
 
   function drawHUD() {
-    // Top-left status card
     ctx.fillStyle = "rgba(10, 22, 26, 0.72)";
     ctx.beginPath();
     ctx.roundRect(20, 18, 330, 84, 10);
@@ -597,7 +625,6 @@
     ctx.font = "600 18px Segoe UI, sans-serif";
     ctx.fillText(`Score: ${player.score}   Readings: ${player.readings}`, 36, 46);
 
-    // Terrace stability bar
     ctx.fillStyle = "rgba(255,255,255,0.14)";
     ctx.fillRect(36, 62, 290, 14);
     ctx.fillStyle = player.stability > 35 ? "#6fe3b5" : "#ff7a6b";
@@ -607,6 +634,65 @@
     ctx.font = "12px Segoe UI, sans-serif";
     const t = terraces[player.tier];
     ctx.fillText(`Tier: ${t.name} (${t.elevationM}m)  |  Storm: ${stormIntensity.toFixed(1)}x`, 36, 92);
+
+    // Top-right Terrace-Slice Hypsometer panel
+    const px = WIDTH - 260;
+    const py = 18;
+    ctx.fillStyle = "rgba(10, 22, 26, 0.80)";
+    ctx.beginPath();
+    ctx.roundRect(px, py, 240, 178, 10);
+    ctx.fill();
+
+    ctx.fillStyle = "#e8f3ee";
+    ctx.font = "600 14px Segoe UI, sans-serif";
+    ctx.fillText("TERRACE-SLICE HYPSOMETER", px + 14, py + 24);
+
+    const stateColors = {
+      IDLE: "#8fa8a2",
+      HEATING: "#ffb347",
+      BOILING: "#7ef9c8",
+      MEASURED: "#7fd4ff",
+    };
+    ctx.fillStyle = stateColors[hypsometer.state];
+    ctx.font = "700 13px Segoe UI, sans-serif";
+    ctx.fillText(`STATE: ${hypsometer.state}`, px + 14, py + 44);
+
+    const tubeX = px + 26;
+    const tubeY = py + 58;
+    const tubeH = 92;
+    ctx.fillStyle = "rgba(200, 235, 245, 0.18)";
+    ctx.strokeStyle = "#b8ced4";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(tubeX, tubeY, 16, tubeH);
+    ctx.strokeRect(tubeX, tubeY, 16, tubeH);
+
+    const boilPt = getBoilingPoint(t.elevationM);
+    const fillRatio = Math.max(0.08, Math.min(1, (hypsometer.tempC - 20) / (boilPt - 20)));
+    ctx.fillStyle = hypsometer.state === "BOILING" ? "#7ef9c8" : "#ff785a";
+    ctx.fillRect(tubeX + 2, tubeY + tubeH - tubeH * fillRatio, 12, tubeH * fillRatio);
+
+    if (hypsometer.heating) {
+      ctx.fillStyle = "#ffb347";
+      ctx.beginPath();
+      ctx.moveTo(tubeX + 2, tubeY + tubeH + 12);
+      ctx.lineTo(tubeX + 8, tubeY + tubeH + 1 + Math.sin(elapsed * 25) * 2);
+      ctx.lineTo(tubeX + 14, tubeY + tubeH + 12);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#dcebe6";
+    ctx.font = "13px Segoe UI, sans-serif";
+    ctx.fillText(`Temp: ${hypsometer.tempC.toFixed(1)} °C`, px + 56, py + 76);
+    ctx.fillText(`Boil Pt: ${boilPt.toFixed(1)} °C`, px + 56, py + 96);
+    if (hypsometer.lastElevationM !== null) {
+      ctx.fillStyle = "#7fd4ff";
+      ctx.fillText(`Last: ${hypsometer.lastElevationM}m / ${hypsometer.lastPressureHpa.toFixed(0)} hPa`, px + 56, py + 118);
+    }
+    ctx.fillStyle = "#9ab8b0";
+    ctx.font = "11px Segoe UI, sans-serif";
+    ctx.fillText("Hold H/E or Click: Heat", px + 56, py + 144);
+    ctx.fillText("Space at Boil: Measure", px + 56, py + 160);
   }
 
   function drawOverlay(title, subtitle, prompt) {
@@ -628,7 +714,7 @@
 
     ctx.fillStyle = "#9ab8b0";
     ctx.font = "16px Segoe UI, sans-serif";
-    ctx.fillText("Controls: A/D or Left/Right to walk  |  W/S or Up/Down to switch terraces  |  Space or Click to measure", WIDTH / 2, HEIGHT / 2 + 106);
+    ctx.fillText("Controls: A/D or Left/Right to walk  |  W/S or Up/Down to switch terraces  |  Hold H/E to Heat  |  Space to Measure", WIDTH / 2, HEIGHT / 2 + 106);
     ctx.textAlign = "left";
   }
 
