@@ -37,6 +37,14 @@
     { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
   ];
 
+  // Slippery wet/mossy zones on terraces
+  const slipperyZones = [
+    { tier: 0, x: 540, w: 120 },
+    { tier: 1, x: 420, w: 130 },
+    { tier: 2, x: 700, w: 130 },
+    { tier: 3, x: 520, w: 140 },
+  ];
+
   // Coupled gears & puzzle rings with resistance, rotation delay, and sync state
   const START_RING_ANGLES = [0.9, -1.3, 1.8, -0.7];
   const gears = terraces.map((t, idx) => ({
@@ -89,6 +97,7 @@
     speed: 310,
     facing: 1,
     bob: 0,
+    slipping: false,
     readingTimer: 0,
     score: 0,
     readings: 0,
@@ -129,8 +138,9 @@
     return 1013.25 * Math.pow(1 - 2.25577e-5 * elevationM, 5.25588);
   }
 
-  // Raindrops & splashes
+  // Raindrops, moving runoff streams & splashes
   const raindrops = [];
+  const runoffStreams = [];
   const splashes = [];
   const clouds = [];
   const beacons = [];
@@ -140,6 +150,7 @@
 
   function initEnvironment() {
     raindrops.length = 0;
+    runoffStreams.length = 0;
     splashes.length = 0;
     clouds.length = 0;
     beacons.length = 0;
@@ -151,6 +162,17 @@
         len: 10 + Math.random() * 12,
         speed: 440 + Math.random() * 220,
         alpha: 0.18 + Math.random() * 0.28,
+      });
+    }
+
+    for (let i = 0; i < 24; i++) {
+      const tier = i % terraces.length;
+      const t = terraces[tier];
+      runoffStreams.push({
+        tier,
+        x: t.xMin + Math.random() * (t.xMax - t.xMin),
+        speed: 45 + Math.random() * 55,
+        len: 16 + Math.random() * 18,
       });
     }
 
@@ -174,6 +196,7 @@
     player.y = terraces[1].y;
     player.vx = 0;
     player.facing = 1;
+    player.slipping = false;
     player.readingTimer = 0;
     if (currentLevel === 1) player.score = 0;
     player.readings = 0;
@@ -461,6 +484,14 @@
       }
     }
 
+    for (const rs of runoffStreams) {
+      const t = terraces[rs.tier];
+      rs.x += rs.speed * stormIntensity * dt;
+      if (rs.x > t.xMax - 20) {
+        rs.x = t.xMin + 10;
+      }
+    }
+
     for (let i = splashes.length - 1; i >= 0; i--) {
       const s = splashes[i];
       s.x += s.vx * dt;
@@ -513,13 +544,22 @@
     if (keys.has("ArrowLeft") || keys.has("KeyA")) moveX -= 1;
     if (keys.has("ArrowRight") || keys.has("KeyD")) moveX += 1;
 
-    if (moveX !== 0) {
-      player.facing = moveX;
+    // Check if player is on a slippery wet/mossy zone
+    player.slipping = slipperyZones.some(
+      (sz) => sz.tier === player.tier && player.x >= sz.x && player.x <= sz.x + sz.w
+    );
+
+    const targetVx = moveX * player.speed;
+    const accel = player.slipping ? 3.2 : 18.0;
+    player.vx += (targetVx - player.vx) * Math.min(1, dt * accel);
+
+    if (Math.abs(player.vx) > 15) {
+      if (moveX !== 0) player.facing = moveX;
       player.bob += dt * 12;
     }
 
     const currentTerrace = terraces[player.tier];
-    player.x += moveX * player.speed * dt;
+    player.x += player.vx * dt;
     player.x = Math.max(currentTerrace.xMin + 28, Math.min(currentTerrace.xMax - 28, player.x));
     player.y += (currentTerrace.y - player.y) * Math.min(1, dt * 14);
 
@@ -595,7 +635,6 @@
       if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
-    // Coupled gears: resistance, rotation delay, neighbor mechanism coupling & sync
     const activeGear = gears[player.tier];
     const torque = 3.6 * (1 - activeGear.resistance * 0.55);
     if (keys.has("KeyQ")) {
@@ -812,6 +851,17 @@
       ctx.fillStyle = "#486b42";
       ctx.fillRect(t.xMin - 10, t.y - 4, t.xMax - t.xMin + 20, 8);
 
+      // Slippery wet/mossy patches
+      for (const sz of slipperyZones) {
+        if (sz.tier === i) {
+          ctx.fillStyle = "rgba(120, 225, 235, 0.32)";
+          ctx.fillRect(sz.x, t.y - 4, sz.w, 8);
+          ctx.fillStyle = "rgba(190, 245, 255, 0.55)";
+          ctx.font = "600 9px Segoe UI, sans-serif";
+          ctx.fillText("SLIPPERY", sz.x + sz.w * 0.3, t.y + 3);
+        }
+      }
+
       ctx.fillStyle = "#1c333b";
       ctx.fillRect(t.xMin, t.y + 4, t.xMax - t.xMin, 9);
       ctx.strokeStyle = "rgba(140, 218, 240, 0.45)";
@@ -821,6 +871,18 @@
       for (let cx = t.xMin + flowOffset; cx < t.xMax - 20; cx += 40) {
         ctx.moveTo(cx, t.y + 8);
         ctx.lineTo(cx + 16, t.y + 8);
+      }
+      ctx.stroke();
+
+      // Moving monsoon runoff streaks across terrace
+      ctx.strokeStyle = "rgba(170, 235, 255, 0.45)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (const rs of runoffStreams) {
+        if (rs.tier === i) {
+          ctx.moveTo(rs.x, t.y - 6);
+          ctx.lineTo(rs.x + rs.len, t.y - 3);
+        }
       }
       ctx.stroke();
 
@@ -971,6 +1033,12 @@
     ctx.lineTo(px + 18, py - 36);
     ctx.closePath();
     ctx.fill();
+
+    if (player.slipping) {
+      ctx.fillStyle = "#8fd8ff";
+      ctx.font = "700 10px Segoe UI, sans-serif";
+      ctx.fillText("SLIP!", px - 12, py - 54);
+    }
 
     const angle = Math.atan2(mouse.y - (py - 22), mouse.x - px);
     ctx.translate(px, py - 22);
