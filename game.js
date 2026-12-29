@@ -19,6 +19,7 @@
   let currentLevel = 1;
   let lastTime = 0;
   let elapsed = 0;
+  let levelTime = 0;
 
   // Input state
   const keys = new Set();
@@ -85,6 +86,14 @@
       elevations: [1480, 1395, 1310, 1215],
       startWater: [0.68, 0.55, 0.72, 0.48],
       openGates: [true, false, true, false],
+    },
+    3: {
+      name: "Typhoon Peak",
+      storm: 1.55,
+      boilWindow: 1.6,
+      elevations: [1540, 1435, 1330, 1210],
+      startWater: [0.74, 0.65, 0.78, 0.58],
+      openGates: [true, true, false, true],
     },
   };
 
@@ -201,6 +210,7 @@
     if (currentLevel === 1) player.score = 0;
     player.readings = 0;
     player.stability = 100;
+    levelTime = 0;
     stormIntensity = cfg.storm;
     spawnBeaconTimer = 1.2;
     beacons.length = 0;
@@ -333,6 +343,12 @@
       return;
     }
 
+    if (code === "Digit3") {
+      resetGame(3);
+      gameState = STATE.PLAYING;
+      return;
+    }
+
     if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
       if (code === "Space" || code === "Enter") {
         resetGame(currentLevel);
@@ -343,7 +359,7 @@
 
     if (gameState === STATE.WIN) {
       if (code === "Space" || code === "Enter") {
-        resetGame(currentLevel === 1 ? 2 : 1);
+        resetGame(currentLevel < 3 ? currentLevel + 1 : 1);
         gameState = STATE.PLAYING;
       }
       return;
@@ -509,7 +525,7 @@
         return;
       }
       if (gameState === STATE.WIN) {
-        resetGame(currentLevel === 1 ? 2 : 1);
+        resetGame(currentLevel < 3 ? currentLevel + 1 : 1);
         gameState = STATE.PLAYING;
         return;
       }
@@ -536,6 +552,11 @@
 
     if (gameState !== STATE.PLAYING) return;
 
+    levelTime += dt;
+    if (currentLevel === 3) {
+      stormIntensity = Math.min(2.4, LEVEL_CONFIG[3].storm + levelTime * 0.025);
+    }
+
     if (hypsometer.feedbackTimer > 0) {
       hypsometer.feedbackTimer = Math.max(0, hypsometer.feedbackTimer - dt);
     }
@@ -544,7 +565,6 @@
     if (keys.has("ArrowLeft") || keys.has("KeyA")) moveX -= 1;
     if (keys.has("ArrowRight") || keys.has("KeyD")) moveX += 1;
 
-    // Check if player is on a slippery wet/mossy zone
     player.slipping = slipperyZones.some(
       (sz) => sz.tier === player.tier && player.x >= sz.x && player.x <= sz.x + sz.w
     );
@@ -802,8 +822,8 @@
 
   function drawBackground() {
     const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-    sky.addColorStop(0, currentLevel === 2 ? "#0d1f29" : "#132933");
-    sky.addColorStop(0.45, currentLevel === 2 ? "#1b3a47" : "#234954");
+    sky.addColorStop(0, currentLevel === 3 ? "#08141c" : currentLevel === 2 ? "#0d1f29" : "#132933");
+    sky.addColorStop(0.45, currentLevel === 3 ? "#132a36" : currentLevel === 2 ? "#1b3a47" : "#234954");
     sky.addColorStop(1, "#183329");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
@@ -851,7 +871,6 @@
       ctx.fillStyle = "#486b42";
       ctx.fillRect(t.xMin - 10, t.y - 4, t.xMax - t.xMin + 20, 8);
 
-      // Slippery wet/mossy patches
       for (const sz of slipperyZones) {
         if (sz.tier === i) {
           ctx.fillStyle = "rgba(120, 225, 235, 0.32)";
@@ -874,7 +893,6 @@
       }
       ctx.stroke();
 
-      // Moving monsoon runoff streaks across terrace
       ctx.strokeStyle = "rgba(170, 235, 255, 0.45)";
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -1101,7 +1119,7 @@
     ctx.fillText("1. W/S & A/D: Move  |  Q/F: Align Puzzle Ring", 36, 132);
     ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
     ctx.fillText("3. Release & Space: Measure  |  G or Click Gate: Sluice", 36, 168);
-    ctx.fillText("4. R: Restart  |  2: Jump to Level 2", 36, 186);
+    ctx.fillText("4. R: Restart  |  2: Level 2  |  3: Level 3", 36, 186);
 
     const px = WIDTH - 260;
     const py = 18;
@@ -1250,7 +1268,7 @@
     } else if (gameState === STATE.TITLE) {
       drawOverlay(
         "MONSOON HYPSOMETER",
-        "Level 1: Calm Terraces  |  Level 2: Monsoon Surge (Press 2)",
+        "3 Levels: Calm Terraces (1)  |  Monsoon Surge (2)  |  Typhoon Peak (3)",
         "Press SPACE or Click to Start"
       );
     } else if (gameState === STATE.WIN) {
@@ -1260,10 +1278,16 @@
           `All 4 calm terrace elevations measured! Score: ${player.score}`,
           "Press SPACE or Click for Level 2: Monsoon Surge"
         );
-      } else {
+      } else if (currentLevel === 2) {
         drawOverlay(
           "LEVEL 2 COMPLETE!",
-          `Monsoon Surge survived & all elevations measured! Final Score: ${player.score}`,
+          `Monsoon Surge survived & all elevations measured! Score: ${player.score}`,
+          "Press SPACE or Click for Level 3: Typhoon Peak"
+        );
+      } else {
+        drawOverlay(
+          "LEVEL 3 COMPLETE — YOU WIN!",
+          `Typhoon Peak conquered! Final Score: ${player.score}`,
           "Press SPACE or R to Play Again"
         );
       }
