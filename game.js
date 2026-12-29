@@ -159,6 +159,14 @@
       startWater: [0.78, 0.70, 0.80, 0.62],
       openGates: [true, true, true, false],
     },
+    5: {
+      name: "Apex Tempest (Final)",
+      storm: 2.1,
+      boilWindow: 1.2,
+      elevations: [1680, 1545, 1405, 1250],
+      startWater: [0.80, 0.74, 0.82, 0.66],
+      openGates: [true, true, true, true],
+    },
   };
 
   // Player (Monsoon Surveyor)
@@ -473,6 +481,12 @@
       return;
     }
 
+    if (code === "Digit5") {
+      resetGame(5);
+      gameState = STATE.PLAYING;
+      return;
+    }
+
     if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
       if (code === "Space" || code === "Enter") {
         resetGame(currentLevel);
@@ -483,7 +497,7 @@
 
     if (gameState === STATE.WIN) {
       if (code === "Space" || code === "Enter") {
-        resetGame(currentLevel < 4 ? currentLevel + 1 : 1);
+        resetGame(currentLevel < 5 ? currentLevel + 1 : 1);
         gameState = STATE.PLAYING;
       }
       return;
@@ -693,7 +707,7 @@
         return;
       }
       if (gameState === STATE.WIN) {
-        resetGame(currentLevel < 4 ? currentLevel + 1 : 1);
+        resetGame(currentLevel < 5 ? currentLevel + 1 : 1);
         gameState = STATE.PLAYING;
         return;
       }
@@ -728,6 +742,8 @@
       stormIntensity = Math.min(2.4, LEVEL_CONFIG[3].storm + levelTime * 0.025);
     } else if (currentLevel === 4) {
       stormIntensity = Math.min(2.65, LEVEL_CONFIG[4].storm + levelTime * 0.03);
+    } else if (currentLevel === 5) {
+      stormIntensity = Math.min(3.0, LEVEL_CONFIG[5].storm + levelTime * 0.035);
     }
 
     if (hypsometer.feedbackTimer > 0) {
@@ -1426,7 +1442,7 @@
     ctx.fillText("1. W/S & A/D: Move  |  Q/F: Align Puzzle Ring", 36, 132);
     ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
     ctx.fillText("3. Release & Space: Measure  |  G or Click Gate: Sluice", 36, 168);
-    ctx.fillText("4. R: Restart | X: Emergency Sluice | 2-4: Levels", 36, 186);
+    ctx.fillText("4. R: Restart | X: Emergency Sluice | 2-5: Levels", 36, 186);
 
     // Surge / Recovery warning badge
     ctx.fillStyle = monsoon.surgeActiveTimer > 0
