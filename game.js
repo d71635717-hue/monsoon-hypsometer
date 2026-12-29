@@ -30,11 +30,15 @@
     clicked: false,
   };
 
-  // Terrace definitions with multiple connected vertical shafts & barometric tubes
+  // Terrace definitions with multiple sluice gates, connected channels, flow direction & shafts
   const terraces = [
     {
       id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420,
-      water: 0.35, pressure: 0.2, sluiceX: 340, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      water: 0.35, pressure: 0.2, flowDir: 1, measured: false,
+      gates: [
+        { x: 340, open: 0, targetOpen: false, label: "W" },
+        { x: 850, open: 0, targetOpen: false, label: "E" },
+      ],
       shafts: [
         { x: 290, label: "W1", targetM: 1420, completed: false },
         { x: 920, label: "E1", targetM: 1405, completed: false },
@@ -42,7 +46,11 @@
     },
     {
       id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360,
-      water: 0.38, pressure: 0.22, sluiceX: 820, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      water: 0.38, pressure: 0.22, flowDir: -1, measured: false,
+      gates: [
+        { x: 360, open: 0, targetOpen: false, label: "W" },
+        { x: 820, open: 0, targetOpen: false, label: "E" },
+      ],
       shafts: [
         { x: 280, label: "W2", targetM: 1360, completed: false },
         { x: 940, label: "E2", targetM: 1345, completed: false },
@@ -50,7 +58,11 @@
     },
     {
       id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295,
-      water: 0.35, pressure: 0.2, sluiceX: 460, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      water: 0.35, pressure: 0.2, flowDir: 1, measured: false,
+      gates: [
+        { x: 460, open: 0, targetOpen: false, label: "W" },
+        { x: 880, open: 0, targetOpen: false, label: "E" },
+      ],
       shafts: [
         { x: 260, label: "W3", targetM: 1295, completed: false },
         { x: 990, label: "E3", targetM: 1280, completed: false },
@@ -58,7 +70,11 @@
     },
     {
       id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220,
-      water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      water: 0.40, pressure: 0.25, flowDir: -1, measured: false,
+      gates: [
+        { x: 420, open: 0, targetOpen: false, label: "W" },
+        { x: 740, open: 0, targetOpen: false, label: "E" },
+      ],
       shafts: [],
     },
   ];
@@ -260,9 +276,12 @@
       t.elevationM = cfg.elevations[idx];
       t.water = cfg.startWater[idx];
       t.pressure = 0.22 + idx * 0.03;
-      t.sluiceTargetOpen = cfg.openGates[idx];
-      t.sluiceOpen = cfg.openGates[idx] ? 1 : 0;
+      t.flowDir = idx % 2 === 0 ? 1 : -1;
       t.measured = false;
+      t.gates.forEach((g, gIdx) => {
+        g.targetOpen = gIdx === 0 ? cfg.openGates[idx] : false;
+        g.open = g.targetOpen ? 1 : 0;
+      });
       t.shafts.forEach((s, sIdx) => {
         s.targetM = cfg.elevations[idx] - sIdx * 15;
         s.completed = false;
@@ -332,29 +351,30 @@
     keys.delete(e.code);
   });
 
-  function toggleSluiceGate(t) {
-    t.sluiceTargetOpen = !t.sluiceTargetOpen;
-    createSplashBurst(t.sluiceX, t.y + 8, "#8fd8ff", 10);
+  function toggleSluiceGate(t, gate) {
+    gate.targetOpen = !gate.targetOpen;
+    t.flowDir = gate.label === "E" ? 1 : -1;
+    createSplashBurst(gate.x, t.y + 8, "#8fd8ff", 10);
 
     const lower = t.id < terraces.length - 1 ? terraces[t.id + 1] : null;
-    if (t.sluiceTargetOpen) {
+    if (gate.targetOpen) {
       if (lower && lower.water > 0.82) {
         t.pressure = Math.min(1, t.pressure + 0.18);
         setFeedback(`FLOOD RISK! ${lower.name} is nearly full!`, "#ff6b6b");
       } else if (t.water > 0.65) {
         t.pressure = Math.max(0.1, t.pressure - 0.15);
         player.stability = Math.min(100, player.stability + 4);
-        setFeedback(`${t.name} Sluice OPENED — Draining (+4 Stability)`, "#7ef9c8");
+        setFeedback(`${t.name} [${gate.label}] OPENED — Draining (+4 Stability)`, "#7ef9c8");
       } else {
-        setFeedback(`${t.name} Sluice OPENED`, "#8fd8ff");
+        setFeedback(`${t.name} [${gate.label}] Sluice OPENED`, "#8fd8ff");
       }
     } else {
       if (t.water < 0.45) {
         t.pressure = Math.max(0.1, t.pressure - 0.1);
         player.stability = Math.min(100, player.stability + 2);
-        setFeedback(`${t.name} Sluice CLOSED — Stabilized`, "#7ef9c8");
+        setFeedback(`${t.name} [${gate.label}] CLOSED — Stabilized`, "#7ef9c8");
       } else {
-        setFeedback(`${t.name} Sluice CLOSED`, "#f2b84b");
+        setFeedback(`${t.name} [${gate.label}] Sluice CLOSED`, "#f2b84b");
       }
     }
   }
@@ -401,7 +421,16 @@
         moveTier(1);
       } else if (code === "KeyG") {
         const t = terraces[player.tier];
-        toggleSluiceGate(t);
+        let nearest = t.gates[0];
+        let bestDist = Math.abs(player.x - nearest.x);
+        for (const gate of t.gates) {
+          const d = Math.abs(player.x - gate.x);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = gate;
+          }
+        }
+        toggleSluiceGate(t, nearest);
       } else if (code === "Space") {
         triggerHypsometerReading();
       }
@@ -568,11 +597,14 @@
       }
       let toggledGate = false;
       for (const t of terraces) {
-        if (Math.abs(mouse.x - t.sluiceX) < 28 && Math.abs(mouse.y - t.y) < 32) {
-          toggleSluiceGate(t);
-          toggledGate = true;
-          break;
+        for (const gate of t.gates) {
+          if (Math.abs(mouse.x - gate.x) < 28 && Math.abs(mouse.y - t.y) < 32) {
+            toggleSluiceGate(t, gate);
+            toggledGate = true;
+            break;
+          }
         }
+        if (toggledGate) break;
       }
       if (!toggledGate) {
         for (let i = 0; i < terraces.length; i++) {
@@ -739,21 +771,30 @@
     let overflowCount = 0;
     for (let i = 0; i < terraces.length; i++) {
       const t = terraces[i];
-      const target = t.sluiceTargetOpen ? 1 : 0;
-      t.sluiceOpen += (target - t.sluiceOpen) * Math.min(1, dt * 8);
+      let openSum = 0;
+      for (const gate of t.gates) {
+        const target = gate.targetOpen ? 1 : 0;
+        gate.open += (target - gate.open) * Math.min(1, dt * 8);
+        openSum += gate.open;
+      }
 
       t.water += 0.015 * stormIntensity * dt;
 
-      if (t.sluiceOpen > 0.05 && t.water > 0.1) {
-        const flow = 0.065 * t.sluiceOpen * dt;
+      if (openSum > 0.05 && t.water > 0.1) {
+        const flow = 0.055 * openSum * dt;
         t.water = Math.max(0.1, t.water - flow);
         if (i < terraces.length - 1) {
           const lower = terraces[i + 1];
-          lower.water = Math.min(1.0, lower.water + flow * 0.8);
+          lower.water = Math.min(1.0, lower.water + flow * 0.78);
           if (lower.water > 0.82) {
             lower.pressure = Math.min(1.0, lower.pressure + 0.08 * dt);
           }
         }
+      }
+
+      // Water movement & high channel pressure affect nearby puzzle gears
+      if (t.pressure > 0.65 || openSum > 0.8) {
+        gears[i].ringAngle = normalizeAngle(gears[i].ringAngle + t.flowDir * 0.18 * t.pressure * dt);
       }
 
       if (t.water > 0.75) {
@@ -923,10 +964,10 @@
       ctx.strokeStyle = "rgba(140, 218, 240, 0.45)";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      const flowOffset = (elapsed * 70) % 40;
+      const flowOffset = ((elapsed * 70 * t.flowDir) % 40 + 40) % 40;
       for (let cx = t.xMin + flowOffset; cx < t.xMax - 20; cx += 40) {
         ctx.moveTo(cx, t.y + 8);
-        ctx.lineTo(cx + 16, t.y + 8);
+        ctx.lineTo(cx + 16 * t.flowDir, t.y + 8);
       }
       ctx.stroke();
 
@@ -1004,19 +1045,21 @@
       ctx.fillStyle = t.measured ? "#7ef9c8" : "#ff785a";
       ctx.fillRect(platX - 3, t.y - 8 - baroLevel, 6, baroLevel);
 
-      const lift = t.sluiceOpen * 16;
-      ctx.fillStyle = "#5c3d24";
-      ctx.fillRect(t.sluiceX - 18, t.y - 28, 5, 34);
-      ctx.fillRect(t.sluiceX + 13, t.y - 28, 5, 34);
-      ctx.fillStyle = "#8a5a36";
-      ctx.fillRect(t.sluiceX - 13, t.y - 18 - lift, 26, 18);
-      if (t.sluiceOpen > 0.05) {
-        ctx.fillStyle = "rgba(130, 218, 248, 0.72)";
-        ctx.fillRect(t.sluiceX - 10, t.y - lift, 20, lift + 12);
+      for (const gate of t.gates) {
+        const lift = gate.open * 16;
+        ctx.fillStyle = "#5c3d24";
+        ctx.fillRect(gate.x - 18, t.y - 28, 5, 34);
+        ctx.fillRect(gate.x + 13, t.y - 28, 5, 34);
+        ctx.fillStyle = "#8a5a36";
+        ctx.fillRect(gate.x - 13, t.y - 18 - lift, 26, 18);
+        if (gate.open > 0.05) {
+          ctx.fillStyle = "rgba(130, 218, 248, 0.72)";
+          ctx.fillRect(gate.x - 10, t.y - lift, 20, lift + 12);
+        }
+        ctx.fillStyle = gate.targetOpen ? "#8fd8ff" : "#d9c2a3";
+        ctx.font = "600 10px Segoe UI, sans-serif";
+        ctx.fillText(gate.targetOpen ? `${gate.label}:OPEN` : `${gate.label}:GATE`, gate.x - 18, t.y - 32);
       }
-      ctx.fillStyle = t.sluiceTargetOpen ? "#8fd8ff" : "#d9c2a3";
-      ctx.font = "600 10px Segoe UI, sans-serif";
-      ctx.fillText(t.sluiceTargetOpen ? "OPEN" : "GATE", t.sluiceX - 14, t.y - 32);
 
       const indX = t.xMax - 122;
       ctx.fillStyle = "rgba(10, 22, 26, 0.78)";
