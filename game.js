@@ -52,13 +52,14 @@
 
   // Terrace-Slice Hypsometer state
   const hypsometer = {
-    state: "IDLE", // IDLE | HEATING | BOILING | MEASURED
+    state: "IDLE", // IDLE | HEATING | BOILING | OVERHEATED | MEASURED
     tempC: 24.0,
     ambientC: 24.0,
     heating: false,
     measuredTimer: 0,
     lastElevationM: null,
     lastPressureHpa: null,
+    bubbles: [],
   };
 
   function getBoilingPoint(elevationM) {
@@ -126,6 +127,7 @@
     hypsometer.measuredTimer = 0;
     hypsometer.lastElevationM = null;
     hypsometer.lastPressureHpa = null;
+    hypsometer.bubbles.length = 0;
 
     terraces.forEach((t, idx) => {
       t.water = 0.45 + (idx % 2) * 0.08;
@@ -340,8 +342,9 @@
       player.readingTimer = Math.max(0, player.readingTimer - dt);
     }
 
-    // Update Terrace-Slice Hypsometer heating & measurement states
+    // Update Terrace-Slice Hypsometer heating, bubbles & measurement states
     const boilPoint = getBoilingPoint(currentTerrace.elevationM);
+    const overheatPoint = boilPoint + 3.0;
     hypsometer.heating = keys.has("KeyH") || keys.has("KeyE") || mouse.down;
 
     if (hypsometer.state === "MEASURED") {
@@ -351,11 +354,39 @@
         hypsometer.state = "IDLE";
       }
     } else if (hypsometer.heating) {
-      hypsometer.tempC = Math.min(boilPoint + 0.5, hypsometer.tempC + 28 * dt);
-      hypsometer.state = hypsometer.tempC >= boilPoint ? "BOILING" : "HEATING";
+      hypsometer.tempC = Math.min(overheatPoint + 1.5, hypsometer.tempC + 28 * dt);
+      if (hypsometer.tempC >= overheatPoint) {
+        hypsometer.state = "OVERHEATED";
+      } else if (hypsometer.tempC >= boilPoint - 1.2) {
+        hypsometer.state = "BOILING";
+      } else {
+        hypsometer.state = "HEATING";
+      }
     } else {
-      hypsometer.tempC = Math.max(hypsometer.ambientC, hypsometer.tempC - 14 * dt);
-      hypsometer.state = hypsometer.tempC >= boilPoint ? "BOILING" : "IDLE";
+      hypsometer.tempC = Math.max(hypsometer.ambientC, hypsometer.tempC - 12 * dt);
+      if (hypsometer.tempC >= overheatPoint) {
+        hypsometer.state = "OVERHEATED";
+      } else if (hypsometer.tempC >= boilPoint - 1.2) {
+        hypsometer.state = "BOILING";
+      } else {
+        hypsometer.state = "IDLE";
+      }
+    }
+
+    // Animated bubbles inside the barometric tube
+    const boilProgress = Math.max(0, (hypsometer.tempC - 60) / (boilPoint - 60));
+    if (boilProgress > 0.25 && Math.random() < boilProgress * 0.45) {
+      hypsometer.bubbles.push({
+        xOffset: (Math.random() - 0.5) * 8,
+        yNorm: 0.05,
+        speed: 0.6 + boilProgress * 0.9,
+        r: 1.5 + Math.random() * 1.8,
+      });
+    }
+    for (let i = hypsometer.bubbles.length - 1; i >= 0; i--) {
+      const b = hypsometer.bubbles[i];
+      b.yNorm += b.speed * dt;
+      if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
     let overflowCount = 0;
@@ -651,6 +682,7 @@
       IDLE: "#8fa8a2",
       HEATING: "#ffb347",
       BOILING: "#7ef9c8",
+      OVERHEATED: "#ff6b6b",
       MEASURED: "#7fd4ff",
     };
     ctx.fillStyle = stateColors[hypsometer.state];
@@ -667,9 +699,27 @@
     ctx.strokeRect(tubeX, tubeY, 16, tubeH);
 
     const boilPt = getBoilingPoint(t.elevationM);
-    const fillRatio = Math.max(0.08, Math.min(1, (hypsometer.tempC - 20) / (boilPt - 20)));
-    ctx.fillStyle = hypsometer.state === "BOILING" ? "#7ef9c8" : "#ff785a";
+    const fillRatio = Math.max(0.08, Math.min(1, (hypsometer.tempC - 20) / (boilPt + 4 - 20)));
+    ctx.fillStyle = hypsometer.state === "OVERHEATED" ? "#ff6b6b" : hypsometer.state === "BOILING" ? "#7ef9c8" : "#ff785a";
     ctx.fillRect(tubeX + 2, tubeY + tubeH - tubeH * fillRatio, 12, tubeH * fillRatio);
+
+    // Target measure level marker on tube
+    const targetY = tubeY + tubeH - tubeH * ((boilPt - 20) / (boilPt + 4 - 20));
+    ctx.strokeStyle = "#7ef9c8";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tubeX - 4, targetY);
+    ctx.lineTo(tubeX + 20, targetY);
+    ctx.stroke();
+
+    // Animated bubbles inside tube
+    ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+    for (const b of hypsometer.bubbles) {
+      const by = tubeY + tubeH - b.yNorm * (tubeH * fillRatio);
+      ctx.beginPath();
+      ctx.arc(tubeX + 8 + b.xOffset * 0.5, by, b.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (hypsometer.heating) {
       ctx.fillStyle = "#ffb347";
@@ -681,18 +731,25 @@
       ctx.fill();
     }
 
+    // Temperature & boiling progress bar
+    const progress = Math.max(0, Math.min(1, (hypsometer.tempC - hypsometer.ambientC) / (boilPt - hypsometer.ambientC)));
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    ctx.fillRect(px + 56, py + 104, 166, 8);
+    ctx.fillStyle = stateColors[hypsometer.state];
+    ctx.fillRect(px + 56, py + 104, 166 * progress, 8);
+
     ctx.fillStyle = "#dcebe6";
     ctx.font = "13px Segoe UI, sans-serif";
-    ctx.fillText(`Temp: ${hypsometer.tempC.toFixed(1)} °C`, px + 56, py + 76);
-    ctx.fillText(`Boil Pt: ${boilPt.toFixed(1)} °C`, px + 56, py + 96);
+    ctx.fillText(`Temp: ${hypsometer.tempC.toFixed(1)} °C`, px + 56, py + 74);
+    ctx.fillText(`Boil Pt: ${boilPt.toFixed(1)} °C`, px + 56, py + 94);
     if (hypsometer.lastElevationM !== null) {
       ctx.fillStyle = "#7fd4ff";
-      ctx.fillText(`Last: ${hypsometer.lastElevationM}m / ${hypsometer.lastPressureHpa.toFixed(0)} hPa`, px + 56, py + 118);
+      ctx.fillText(`Last: ${hypsometer.lastElevationM}m / ${hypsometer.lastPressureHpa.toFixed(0)} hPa`, px + 56, py + 128);
     }
     ctx.fillStyle = "#9ab8b0";
     ctx.font = "11px Segoe UI, sans-serif";
-    ctx.fillText("Hold H/E or Click: Heat", px + 56, py + 144);
-    ctx.fillText("Space at Boil: Measure", px + 56, py + 160);
+    ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 148);
+    ctx.fillText("Space in Green Zone: Measure", px + 56, py + 164);
   }
 
   function drawOverlay(title, subtitle, prompt) {
