@@ -30,12 +30,37 @@
     clicked: false,
   };
 
-  // Terrace definitions
+  // Terrace definitions with multiple connected vertical shafts & barometric tubes
   const terraces = [
-    { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.35, pressure: 0.2, sluiceX: 340, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 920, measured: false },
-    { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.38, pressure: 0.22, sluiceX: 820, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 280, measured: false },
-    { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.35, pressure: 0.2, sluiceX: 460, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 990, measured: false },
-    { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
+    {
+      id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420,
+      water: 0.35, pressure: 0.2, sluiceX: 340, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      shafts: [
+        { x: 290, label: "W1", targetM: 1420, completed: false },
+        { x: 920, label: "E1", targetM: 1405, completed: false },
+      ],
+    },
+    {
+      id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360,
+      water: 0.38, pressure: 0.22, sluiceX: 820, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      shafts: [
+        { x: 280, label: "W2", targetM: 1360, completed: false },
+        { x: 940, label: "E2", targetM: 1345, completed: false },
+      ],
+    },
+    {
+      id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295,
+      water: 0.35, pressure: 0.2, sluiceX: 460, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      shafts: [
+        { x: 260, label: "W3", targetM: 1295, completed: false },
+        { x: 990, label: "E3", targetM: 1280, completed: false },
+      ],
+    },
+    {
+      id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220,
+      water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, measured: false,
+      shafts: [],
+    },
   ];
 
   // Slippery wet/mossy zones on terraces
@@ -238,6 +263,10 @@
       t.sluiceTargetOpen = cfg.openGates[idx];
       t.sluiceOpen = cfg.openGates[idx] ? 1 : 0;
       t.measured = false;
+      t.shafts.forEach((s, sIdx) => {
+        s.targetM = cfg.elevations[idx] - sIdx * 15;
+        s.completed = false;
+      });
     });
 
     gears.forEach((g, idx) => {
@@ -419,6 +448,14 @@
 
       g.angularVel = 7.5;
       g.active = true;
+
+      // Mark nearby shaft on this terrace as completed
+      for (const s of t.shafts) {
+        if (Math.abs(player.x - s.x) < 75 && !s.completed) {
+          s.completed = true;
+          player.score += 60;
+        }
+      }
 
       if (!t.measured) {
         t.measured = true;
@@ -904,35 +941,52 @@
       }
       ctx.stroke();
 
-      if (t.shaftX !== null && i < terraces.length - 1) {
-        const shaftW = 28;
-        const shaftH = nextY - t.y;
-        ctx.fillStyle = "#2b383c";
-        ctx.fillRect(t.shaftX - shaftW / 2 - 4, t.y + 4, shaftW + 8, shaftH - 4);
-        ctx.fillStyle = "rgba(92, 186, 222, 0.58)";
-        ctx.fillRect(t.shaftX - shaftW / 2, t.y + 4, shaftW, shaftH - 4);
+      // Multiple connected vertical shafts with barometric tubes & completed-shaft indicators
+      if (t.shafts.length > 0 && i < terraces.length - 1) {
+        for (const s of t.shafts) {
+          const shaftW = 24;
+          const shaftH = nextY - t.y;
+          ctx.fillStyle = "#2b383c";
+          ctx.fillRect(s.x - shaftW / 2 - 4, t.y + 4, shaftW + 8, shaftH - 4);
+          ctx.fillStyle = s.completed ? "rgba(126, 249, 200, 0.45)" : "rgba(92, 186, 222, 0.58)";
+          ctx.fillRect(s.x - shaftW / 2, t.y + 4, shaftW, shaftH - 4);
 
-        ctx.strokeStyle = "rgba(215, 246, 255, 0.65)";
-        ctx.lineWidth = 2;
-        const dropOffset = (elapsed * 140) % 28;
-        ctx.beginPath();
-        for (let sy = t.y + 8 + dropOffset; sy < nextY - 8; sy += 28) {
-          ctx.moveTo(t.shaftX - 5, sy);
-          ctx.lineTo(t.shaftX - 5, Math.min(nextY - 4, sy + 12));
-          ctx.moveTo(t.shaftX + 5, sy + 6);
-          ctx.lineTo(t.shaftX + 5, Math.min(nextY - 4, sy + 18));
+          ctx.strokeStyle = "rgba(215, 246, 255, 0.65)";
+          ctx.lineWidth = 2;
+          const dropOffset = (elapsed * 140) % 28;
+          ctx.beginPath();
+          for (let sy = t.y + 8 + dropOffset; sy < nextY - 8; sy += 28) {
+            ctx.moveTo(s.x - 4, sy);
+            ctx.lineTo(s.x - 4, Math.min(nextY - 4, sy + 12));
+            ctx.moveTo(s.x + 4, sy + 6);
+            ctx.lineTo(s.x + 4, Math.min(nextY - 4, sy + 18));
+          }
+          ctx.stroke();
+
+          ctx.fillStyle = "rgba(210, 242, 250, 0.25)";
+          ctx.beginPath();
+          ctx.ellipse(s.x, nextY - 6, 20 + Math.sin(elapsed * 5) * 3, 7, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Barometric tube mounted on each shaft
+          ctx.fillStyle = "rgba(210, 240, 248, 0.28)";
+          ctx.strokeStyle = s.completed ? "#7ef9c8" : "#b8ced4";
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(s.x + 14, t.y - 38, 8, 30);
+          ctx.strokeRect(s.x + 14, t.y - 38, 8, 30);
+          ctx.fillStyle = s.completed ? "#7ef9c8" : "#ff785a";
+          ctx.fillRect(s.x + 16, t.y - 26, 4, 16);
+
+          // Completed-shaft indicator & elevation target
+          const dropM = s.targetM - terraces[i + 1].elevationM;
+          ctx.fillStyle = s.completed ? "#7ef9c8" : "#bfe9ff";
+          ctx.font = "600 10px Segoe UI, sans-serif";
+          ctx.fillText(
+            s.completed ? `${s.label} [✓] Δ${dropM}m` : `${s.label}: ${s.targetM}m`,
+            s.x + 24,
+            t.y + shaftH * 0.55
+          );
         }
-        ctx.stroke();
-
-        ctx.fillStyle = "rgba(210, 242, 250, 0.25)";
-        ctx.beginPath();
-        ctx.ellipse(t.shaftX, nextY - 6, 24 + Math.sin(elapsed * 5) * 4, 8, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        const dropM = t.elevationM - terraces[i + 1].elevationM;
-        ctx.fillStyle = "#bfe9ff";
-        ctx.font = "600 11px Segoe UI, sans-serif";
-        ctx.fillText(`Δ${dropM}m`, t.shaftX + 20, t.y + shaftH * 0.55);
       }
 
       const platX = t.xMin + 55;
@@ -1110,9 +1164,13 @@
       ctx.fillText(`${mark} ${tier.elevationM}m`, 36 + idx * 92, 88);
     });
 
+    const completedShafts = terraces.reduce(
+      (sum, tier) => sum + tier.shafts.filter((s) => s.completed).length,
+      0
+    );
     ctx.fillStyle = "#bfe9ff";
     ctx.font = "11px Segoe UI, sans-serif";
-    ctx.fillText(`Shafts: x=920 (${terraces[0].elevationM}→${terraces[1].elevationM}m) | x=280 (${terraces[1].elevationM}→${terraces[2].elevationM}m) | x=990 (${terraces[2].elevationM}→${terraces[3].elevationM}m)`, 36, 110);
+    ctx.fillText(`Pathways: West (W1-W3) & East (E1-E3)  |  Shafts Done: ${completedShafts}/6`, 36, 110);
 
     ctx.fillStyle = "#dcebe6";
     ctx.font = "12px Segoe UI, sans-serif";
