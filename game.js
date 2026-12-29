@@ -136,6 +136,14 @@
       startWater: [0.74, 0.65, 0.78, 0.58],
       openGates: [true, true, false, true],
     },
+    4: {
+      name: "Cloudburst Citadel",
+      storm: 1.85,
+      boilWindow: 1.4,
+      elevations: [1620, 1495, 1370, 1235],
+      startWater: [0.78, 0.70, 0.80, 0.62],
+      openGates: [true, true, true, false],
+    },
   };
 
   // Player (Monsoon Surveyor)
@@ -422,6 +430,12 @@
       return;
     }
 
+    if (code === "Digit4") {
+      resetGame(4);
+      gameState = STATE.PLAYING;
+      return;
+    }
+
     if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
       if (code === "Space" || code === "Enter") {
         resetGame(currentLevel);
@@ -432,7 +446,7 @@
 
     if (gameState === STATE.WIN) {
       if (code === "Space" || code === "Enter") {
-        resetGame(currentLevel < 3 ? currentLevel + 1 : 1);
+        resetGame(currentLevel < 4 ? currentLevel + 1 : 1);
         gameState = STATE.PLAYING;
       }
       return;
@@ -630,7 +644,7 @@
         return;
       }
       if (gameState === STATE.WIN) {
-        resetGame(currentLevel < 3 ? currentLevel + 1 : 1);
+        resetGame(currentLevel < 4 ? currentLevel + 1 : 1);
         gameState = STATE.PLAYING;
         return;
       }
@@ -663,6 +677,8 @@
     levelTime += dt;
     if (currentLevel === 3) {
       stormIntensity = Math.min(2.4, LEVEL_CONFIG[3].storm + levelTime * 0.025);
+    } else if (currentLevel === 4) {
+      stormIntensity = Math.min(2.65, LEVEL_CONFIG[4].storm + levelTime * 0.03);
     }
 
     if (hypsometer.feedbackTimer > 0) {
@@ -1275,7 +1291,7 @@
     ctx.fillText("1. W/S & A/D: Move  |  Q/F: Align Puzzle Ring", 36, 132);
     ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
     ctx.fillText("3. Release & Space: Measure  |  G or Click Gate: Sluice", 36, 168);
-    ctx.fillText("4. R: Restart  |  2: Level 2  |  3: Level 3", 36, 186);
+    ctx.fillText("4. R: Restart  |  2: Lvl 2  |  3: Lvl 3  |  4: Lvl 4", 36, 186);
 
     const px = WIDTH - 260;
     const py = 18;
@@ -1424,7 +1440,7 @@
     } else if (gameState === STATE.TITLE) {
       drawOverlay(
         "MONSOON HYPSOMETER",
-        "3 Levels: Calm Terraces (1)  |  Monsoon Surge (2)  |  Typhoon Peak (3)",
+        "4 Levels: Calm (1) | Surge (2) | Typhoon (3) | Cloudburst (4)",
         "Press SPACE or Click to Start"
       );
     } else if (gameState === STATE.WIN) {
@@ -1446,11 +1462,17 @@
           summary,
           "Press SPACE or Click for Level 3: Typhoon Peak"
         );
-      } else {
+      } else if (currentLevel === 3) {
         drawOverlay(
           `LEVEL 3 COMPLETE — ${medal.tier} MEDAL!`,
           summary,
-          "Press SPACE or R to Play Again"
+          "Press SPACE or Click for Level 4: Cloudburst Citadel"
+        );
+      } else {
+        drawOverlay(
+          `LEVEL 4 COMPLETE — ${medal.tier} MEDAL!`,
+          summary,
+          "All 4 Levels Conquered! Press SPACE or R to Play Again"
         );
       }
     } else if (gameState === STATE.GAMEOVER) {
