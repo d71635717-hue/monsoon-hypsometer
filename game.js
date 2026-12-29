@@ -735,6 +735,17 @@
       }
     }
 
+    // Victory celebration particles on Level 5 win
+    if (gameState === STATE.WIN && currentLevel === 5 && Math.random() < 0.35) {
+      const colors = ["#7ef9c8", "#ffd700", "#7fd4ff", "#ffb347"];
+      createSplashBurst(
+        180 + Math.random() * (WIDTH - 360),
+        140 + Math.random() * 220,
+        colors[Math.floor(Math.random() * colors.length)],
+        6
+      );
+    }
+
     if (gameState !== STATE.PLAYING) return;
 
     levelTime += dt;
@@ -1635,11 +1646,17 @@
           summary,
           "Press SPACE or Click for Level 4: Cloudburst Citadel"
         );
-      } else {
+      } else if (currentLevel === 4) {
         drawOverlay(
           `LEVEL 4 COMPLETE — ${medal.tier} MEDAL!`,
           summary,
-          "All 4 Levels Conquered! Press SPACE or R to Play Again"
+          "Press SPACE or Click for Level 5: Apex Tempest (Final)"
+        );
+      } else {
+        drawOverlay(
+          `CONGRATULATIONS — ${medal.tier} MEDAL!`,
+          summary,
+          "Ultimate Monsoon Hypsometer Complete! Press SPACE or R to Play Again"
         );
       }
     } else if (gameState === STATE.GAMEOVER) {
