@@ -16,6 +16,7 @@
   };
 
   let gameState = STATE.TITLE;
+  let currentLevel = 1;
   let lastTime = 0;
   let elapsed = 0;
 
@@ -28,13 +29,32 @@
     clicked: false,
   };
 
-  // Terrace definitions (4 calm hillside paddy tiers for Level 1)
+  // Terrace definitions
   const terraces = [
     { id: 0, name: "Upper Ridge", y: 270, xMin: 180, xMax: 1040, elevationM: 1420, water: 0.35, pressure: 0.2, sluiceX: 340, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 920, measured: false },
     { id: 1, name: "Misty Step", y: 385, xMin: 140, xMax: 1100, elevationM: 1360, water: 0.38, pressure: 0.22, sluiceX: 820, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 280, measured: false },
     { id: 2, name: "Emerald Basin", y: 500, xMin: 100, xMax: 1150, elevationM: 1295, water: 0.35, pressure: 0.2, sluiceX: 460, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: 990, measured: false },
     { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
   ];
+
+  const LEVEL_CONFIG = {
+    1: {
+      name: "Calm Terraces",
+      storm: 0.7,
+      boilWindow: 2.6,
+      elevations: [1420, 1360, 1295, 1220],
+      startWater: [0.35, 0.38, 0.35, 0.40],
+      openGates: [false, false, false, false],
+    },
+    2: {
+      name: "Monsoon Surge",
+      storm: 1.35,
+      boilWindow: 1.9,
+      elevations: [1480, 1395, 1310, 1215],
+      startWater: [0.68, 0.55, 0.72, 0.48],
+      openGates: [true, false, true, false],
+    },
+  };
 
   // Player (Monsoon Surveyor)
   const player = {
@@ -100,7 +120,7 @@
     clouds.length = 0;
     beacons.length = 0;
 
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 130; i++) {
       raindrops.push({
         x: Math.random() * WIDTH,
         y: Math.random() * HEIGHT,
@@ -121,17 +141,20 @@
     }
   }
 
-  function resetGame() {
+  function resetGame(level = currentLevel) {
+    currentLevel = level;
+    const cfg = LEVEL_CONFIG[currentLevel];
+
     player.tier = 1;
     player.x = 640;
     player.y = terraces[1].y;
     player.vx = 0;
     player.facing = 1;
     player.readingTimer = 0;
-    player.score = 0;
+    if (currentLevel === 1) player.score = 0;
     player.readings = 0;
     player.stability = 100;
-    stormIntensity = 0.7;
+    stormIntensity = cfg.storm;
     spawnBeaconTimer = 1.2;
     beacons.length = 0;
     splashes.length = 0;
@@ -141,6 +164,7 @@
     hypsometer.heating = false;
     hypsometer.measuredTimer = 0;
     hypsometer.boilWindowTimer = 0;
+    hypsometer.boilWindowMax = cfg.boilWindow;
     hypsometer.wasBoiling = false;
     hypsometer.lastElevationM = null;
     hypsometer.prevElevationM = null;
@@ -151,10 +175,11 @@
     hypsometer.feedbackTimer = 0;
 
     terraces.forEach((t, idx) => {
-      t.water = 0.35 + (idx % 2) * 0.05;
-      t.pressure = 0.2 + idx * 0.02;
-      t.sluiceOpen = 0;
-      t.sluiceTargetOpen = false;
+      t.elevationM = cfg.elevations[idx];
+      t.water = cfg.startWater[idx];
+      t.pressure = 0.22 + idx * 0.03;
+      t.sluiceTargetOpen = cfg.openGates[idx];
+      t.sluiceOpen = cfg.openGates[idx] ? 1 : 0;
       t.measured = false;
     });
 
@@ -239,14 +264,28 @@
 
   function handleKeyPress(code) {
     if (code === "KeyR") {
-      resetGame();
+      resetGame(currentLevel);
       gameState = STATE.PLAYING;
       return;
     }
 
-    if (gameState === STATE.TITLE || gameState === STATE.WIN || gameState === STATE.GAMEOVER) {
+    if (code === "Digit2") {
+      resetGame(2);
+      gameState = STATE.PLAYING;
+      return;
+    }
+
+    if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
       if (code === "Space" || code === "Enter") {
-        resetGame();
+        resetGame(currentLevel);
+        gameState = STATE.PLAYING;
+      }
+      return;
+    }
+
+    if (gameState === STATE.WIN) {
+      if (code === "Space" || code === "Enter") {
+        resetGame(currentLevel === 1 ? 2 : 1);
         gameState = STATE.PLAYING;
       }
       return;
@@ -294,8 +333,8 @@
       if (!t.measured) {
         t.measured = true;
         player.readings += 1;
-        player.score += 150;
-        setFeedback(`ACCURATE! ${t.elevationM}m Recorded (+150)`, "#7ef9c8");
+        player.score += 150 * currentLevel;
+        setFeedback(`ACCURATE! ${t.elevationM}m Recorded (+${150 * currentLevel})`, "#7ef9c8");
         createSplashBurst(player.x, player.y - 16, "#7ef9c8", 16);
       } else {
         player.score += 50;
@@ -382,8 +421,13 @@
 
     if (mouse.clicked) {
       mouse.clicked = false;
-      if (gameState === STATE.TITLE || gameState === STATE.WIN || gameState === STATE.GAMEOVER) {
-        resetGame();
+      if (gameState === STATE.TITLE || gameState === STATE.GAMEOVER) {
+        resetGame(currentLevel);
+        gameState = STATE.PLAYING;
+        return;
+      }
+      if (gameState === STATE.WIN) {
+        resetGame(currentLevel === 1 ? 2 : 1);
         gameState = STATE.PLAYING;
         return;
       }
@@ -500,7 +544,6 @@
       if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
-    // Water overflow, rising levels, channel pressure & sluice control
     let overflowCount = 0;
     for (let i = 0; i < terraces.length; i++) {
       const t = terraces[i];
@@ -510,7 +553,7 @@
       t.water += 0.015 * stormIntensity * dt;
 
       if (t.sluiceOpen > 0.05 && t.water > 0.1) {
-        const flow = 0.06 * t.sluiceOpen * dt;
+        const flow = 0.065 * t.sluiceOpen * dt;
         t.water = Math.max(0.1, t.water - flow);
         if (i < terraces.length - 1) {
           const lower = terraces[i + 1];
@@ -521,7 +564,6 @@
         }
       }
 
-      // Channel pressure rises when water is high, and recovers when water is balanced
       if (t.water > 0.75) {
         t.pressure = Math.min(1.0, t.pressure + 0.06 * dt);
       } else {
@@ -535,7 +577,7 @@
     }
 
     if (overflowCount > 0) {
-      player.stability -= overflowCount * 4.0 * dt;
+      player.stability -= overflowCount * 4.5 * dt;
     }
 
     spawnBeaconTimer -= dt;
@@ -562,8 +604,8 @@
 
   function drawBackground() {
     const sky = ctx.createLinearGradient(0, 0, 0, HEIGHT);
-    sky.addColorStop(0, "#132933");
-    sky.addColorStop(0.45, "#234954");
+    sky.addColorStop(0, currentLevel === 2 ? "#0d1f29" : "#132933");
+    sky.addColorStop(0.45, currentLevel === 2 ? "#1b3a47" : "#234954");
     sky.addColorStop(1, "#183329");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
@@ -611,7 +653,6 @@
       ctx.fillStyle = "#486b42";
       ctx.fillRect(t.xMin - 10, t.y - 4, t.xMax - t.xMin + 20, 8);
 
-      // Irrigation channel
       ctx.fillStyle = "#1c333b";
       ctx.fillRect(t.xMin, t.y + 4, t.xMax - t.xMin, 9);
       ctx.strokeStyle = "rgba(140, 218, 240, 0.45)";
@@ -624,7 +665,6 @@
       }
       ctx.stroke();
 
-      // Vertical water shaft with elevation drop label
       if (t.shaftX !== null && i < terraces.length - 1) {
         const shaftW = 28;
         const shaftH = nextY - t.y;
@@ -656,7 +696,6 @@
         ctx.fillText(`Δ${dropM}m`, t.shaftX + 20, t.y + shaftH * 0.55);
       }
 
-      // Stone platform & Barometric tube
       const platX = t.xMin + 55;
       ctx.fillStyle = "#627073";
       ctx.fillRect(platX - 28, t.y - 8, 56, 10);
@@ -672,7 +711,6 @@
       ctx.fillStyle = t.measured ? "#7ef9c8" : "#ff785a";
       ctx.fillRect(platX - 3, t.y - 8 - baroLevel, 6, baroLevel);
 
-      // Controllable Wooden Sluice Gate with animation
       const lift = t.sluiceOpen * 16;
       ctx.fillStyle = "#5c3d24";
       ctx.fillRect(t.sluiceX - 18, t.y - 28, 5, 34);
@@ -687,7 +725,6 @@
       ctx.font = "600 10px Segoe UI, sans-serif";
       ctx.fillText(t.sluiceTargetOpen ? "OPEN" : "GATE", t.sluiceX - 14, t.y - 32);
 
-      // Terrace Water Level & Channel Pressure Indicator
       const indX = t.xMax - 122;
       ctx.fillStyle = "rgba(10, 22, 26, 0.78)";
       ctx.fillRect(indX, t.y - 24, 114, 18);
@@ -697,7 +734,6 @@
       ctx.font = "600 10px Segoe UI, sans-serif";
       ctx.fillText(`W:${Math.round(t.water * 100)}% P:${Math.round(t.pressure * 100)}%`, indX + 48, t.y - 12);
 
-      // Warning indicator when water or channel pressure is high
       if (t.water > 0.78 || t.pressure > 0.70) {
         const pulse = 0.55 + 0.45 * Math.sin(elapsed * 8);
         ctx.fillStyle = `rgba(255, 107, 107, ${pulse})`;
@@ -705,7 +741,6 @@
         ctx.fillText(t.water >= 1.0 ? "OVERFLOW!" : "FLOOD RISK!", indX + 18, t.y - 30);
       }
 
-      // Water surface ripples
       ctx.strokeStyle = "rgba(200, 240, 255, 0.25)";
       ctx.lineWidth = 1.2;
       ctx.beginPath();
@@ -716,7 +751,6 @@
       }
       ctx.stroke();
 
-      // Swaying rice stalks
       ctx.strokeStyle = "#76b852";
       ctx.lineWidth = 2;
       const sway = Math.sin(elapsed * 2.6 + i) * 4;
@@ -806,6 +840,7 @@
   }
 
   function drawHUD() {
+    const cfg = LEVEL_CONFIG[currentLevel];
     ctx.fillStyle = "rgba(10, 22, 26, 0.78)";
     ctx.beginPath();
     ctx.roundRect(20, 18, 410, 188, 10);
@@ -814,7 +849,7 @@
     const measuredCount = terraces.filter((tier) => tier.measured).length;
     ctx.fillStyle = "#e8f3ee";
     ctx.font = "600 17px Segoe UI, sans-serif";
-    ctx.fillText(`LEVEL 1: Calm Terraces  |  Steps: ${measuredCount}/4`, 36, 44);
+    ctx.fillText(`LEVEL ${currentLevel}: ${cfg.name}  |  Steps: ${measuredCount}/4`, 36, 44);
 
     ctx.fillStyle = "rgba(255,255,255,0.14)";
     ctx.fillRect(36, 56, 376, 12);
@@ -830,14 +865,14 @@
 
     ctx.fillStyle = "#bfe9ff";
     ctx.font = "11px Segoe UI, sans-serif";
-    ctx.fillText("Shafts: x=920 (1420→1360m) | x=280 (1360→1295m) | x=990 (1295→1220m)", 36, 110);
+    ctx.fillText(`Shafts: x=920 (${terraces[0].elevationM}→${terraces[1].elevationM}m) | x=280 (${terraces[1].elevationM}→${terraces[2].elevationM}m) | x=990 (${terraces[2].elevationM}→${terraces[3].elevationM}m)`, 36, 110);
 
     ctx.fillStyle = "#dcebe6";
     ctx.font = "12px Segoe UI, sans-serif";
     ctx.fillText("1. W/S & A/D: Visit each terrace tier", 36, 132);
     ctx.fillText("2. Hold H/E: Heat tube to green zone", 36, 150);
     ctx.fillText("3. Release & Space: Measure  |  G or Click Gate: Sluice", 36, 168);
-    ctx.fillText("4. R: Restart Level 1", 36, 186);
+    ctx.fillText("4. R: Restart  |  2: Jump to Level 2", 36, 186);
 
     const px = WIDTH - 260;
     const py = 18;
@@ -976,20 +1011,28 @@
       drawHUD();
     } else if (gameState === STATE.TITLE) {
       drawOverlay(
-        "MONSOON HYPSOMETER — LEVEL 1",
-        "Measure all 4 calm terrace elevations (1420m, 1360m, 1295m, 1220m).",
+        "MONSOON HYPSOMETER",
+        "Level 1: Calm Terraces  |  Level 2: Monsoon Surge (Press 2)",
         "Press SPACE or Click to Start"
       );
     } else if (gameState === STATE.WIN) {
-      drawOverlay(
-        "LEVEL 1 COMPLETE!",
-        `All 4 terrace elevations measured! Final Score: ${player.score}`,
-        "Press R or SPACE to Play Again"
-      );
+      if (currentLevel === 1) {
+        drawOverlay(
+          "LEVEL 1 COMPLETE!",
+          `All 4 calm terrace elevations measured! Score: ${player.score}`,
+          "Press SPACE or Click for Level 2: Monsoon Surge"
+        );
+      } else {
+        drawOverlay(
+          "LEVEL 2 COMPLETE!",
+          `Monsoon Surge survived & all elevations measured! Final Score: ${player.score}`,
+          "Press SPACE or R to Play Again"
+        );
+      }
     } else if (gameState === STATE.GAMEOVER) {
       drawOverlay(
         "TERRACES OVERFLOWED",
-        `Measured ${player.readings}/4 elevations  |  Score: ${player.score}`,
+        `Level ${currentLevel} — Measured ${player.readings}/4 elevations  |  Score: ${player.score}`,
         "Press R or SPACE to Restart"
       );
     }
