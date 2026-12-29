@@ -154,6 +154,22 @@
     stability: 100,
   };
 
+  // Performance tracking for Bronze / Silver / Gold rewards
+  const perf = {
+    accurateMeasures: 0,
+    failedMeasures: 0,
+    overheats: 0,
+    syncMisses: 0,
+    efficientGates: 0,
+    overflowSeconds: 0,
+  };
+
+  function getMedalReward(finalScore) {
+    if (finalScore >= 1400) return { tier: "GOLD", color: "#ffd700" };
+    if (finalScore >= 900) return { tier: "SILVER", color: "#d8e2e8" };
+    return { tier: "BRONZE", color: "#cd7f32" };
+  }
+
   // Terrace-Slice Hypsometer state
   const hypsometer = {
     state: "IDLE", // IDLE | HEATING | BOILING | OVERHEATED | MEASURED
@@ -253,6 +269,12 @@
     player.stability = 100;
     levelTime = 0;
     stormIntensity = cfg.storm;
+    perf.accurateMeasures = 0;
+    perf.failedMeasures = 0;
+    perf.overheats = 0;
+    perf.syncMisses = 0;
+    perf.efficientGates = 0;
+    perf.overflowSeconds = 0;
     spawnBeaconTimer = 1.2;
     beacons.length = 0;
     splashes.length = 0;
@@ -364,6 +386,7 @@
       } else if (t.water > 0.65) {
         t.pressure = Math.max(0.1, t.pressure - 0.15);
         player.stability = Math.min(100, player.stability + 4);
+        perf.efficientGates += 1;
         setFeedback(`${t.name} [${gate.label}] OPENED — Draining (+4 Stability)`, "#7ef9c8");
       } else {
         setFeedback(`${t.name} [${gate.label}] Sluice OPENED`, "#8fd8ff");
@@ -372,6 +395,7 @@
       if (t.water < 0.45) {
         t.pressure = Math.max(0.1, t.pressure - 0.1);
         player.stability = Math.min(100, player.stability + 2);
+        perf.efficientGates += 1;
         setFeedback(`${t.name} [${gate.label}] CLOSED — Stabilized`, "#7ef9c8");
       } else {
         setFeedback(`${t.name} [${gate.label}] Sluice CLOSED`, "#f2b84b");
@@ -455,11 +479,14 @@
 
     if (hypsometer.state === "BOILING") {
       if (!g.ringAligned) {
+        perf.failedMeasures += 1;
         player.stability = Math.max(0, player.stability - 4);
         setFeedback("FAILED! Incorrect Alignment — Align Ring (Q/F) (-4 Stability)", "#ff6b6b");
         return;
       }
       if (!g.synced) {
+        perf.syncMisses += 1;
+        perf.failedMeasures += 1;
         player.stability = Math.max(0, player.stability - 3);
         setFeedback("FAILED! Gears Out of Sync — Wait for Neighbors to Settle", "#ffb347");
         return;
@@ -488,23 +515,33 @@
 
       if (!t.measured) {
         t.measured = true;
+        perf.accurateMeasures += 1;
         player.readings += 1;
         player.score += 150 * currentLevel;
         setFeedback(`SUCCESS! ${t.elevationM}m Recorded (+${150 * currentLevel})`, "#7ef9c8");
         createSplashBurst(player.x, player.y - 16, "#7ef9c8", 16);
       } else {
+        perf.accurateMeasures += 1;
         player.score += 50;
         setFeedback(`SUCCESS! Re-verified ${t.elevationM}m (+50)`, "#7ef9c8");
       }
 
       if (terraces.every((tier) => tier.measured)) {
+        // Add completion time & overflow-prevention bonuses
+        const timeBonus = Math.max(0, Math.round(300 - levelTime * 2));
+        const overflowBonus = perf.overflowSeconds < 1 ? 200 : 0;
+        const sluiceBonus = perf.efficientGates * 30;
+        player.score += timeBonus + overflowBonus + sluiceBonus;
         gameState = STATE.WIN;
         return;
       }
     } else if (hypsometer.state === "OVERHEATED") {
+      perf.overheats += 1;
+      perf.failedMeasures += 1;
       player.stability = Math.max(0, player.stability - 5);
       setFeedback("FAILED! Tube Overboiled (-5 Stability)", "#ff6b6b");
     } else if (hypsometer.state === "HEATING" || hypsometer.state === "IDLE") {
+      perf.failedMeasures += 1;
       setFeedback("FAILED! Too Cold — Heat to Green Zone", "#ffb347");
     }
 
@@ -820,6 +857,7 @@
     }
 
     if (overflowCount > 0) {
+      perf.overflowSeconds += dt;
       player.stability -= overflowCount * 4.5 * dt;
     }
 
@@ -1390,22 +1428,28 @@
         "Press SPACE or Click to Start"
       );
     } else if (gameState === STATE.WIN) {
+      const medal = getMedalReward(player.score);
+      const completedShafts = terraces.reduce(
+        (sum, tier) => sum + tier.shafts.filter((s) => s.completed).length,
+        0
+      );
+      const summary = `Medal: ${medal.tier} | Score: ${player.score} | Time: ${levelTime.toFixed(1)}s | Acc: ${perf.accurateMeasures}/${perf.accurateMeasures + perf.failedMeasures} | Shafts: ${completedShafts}/6 | Gates: ${perf.efficientGates}`;
       if (currentLevel === 1) {
         drawOverlay(
-          "LEVEL 1 COMPLETE!",
-          `All 4 calm terrace elevations measured! Score: ${player.score}`,
+          `LEVEL 1 COMPLETE — ${medal.tier} MEDAL!`,
+          summary,
           "Press SPACE or Click for Level 2: Monsoon Surge"
         );
       } else if (currentLevel === 2) {
         drawOverlay(
-          "LEVEL 2 COMPLETE!",
-          `Monsoon Surge survived & all elevations measured! Score: ${player.score}`,
+          `LEVEL 2 COMPLETE — ${medal.tier} MEDAL!`,
+          summary,
           "Press SPACE or Click for Level 3: Typhoon Peak"
         );
       } else {
         drawOverlay(
-          "LEVEL 3 COMPLETE — YOU WIN!",
-          `Typhoon Peak conquered! Final Score: ${player.score}`,
+          `LEVEL 3 COMPLETE — ${medal.tier} MEDAL!`,
+          summary,
           "Press SPACE or R to Play Again"
         );
       }
