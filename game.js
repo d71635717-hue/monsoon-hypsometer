@@ -58,12 +58,24 @@
     ambientC: 24.0,
     heating: false,
     measuredTimer: 0,
+    boilWindowTimer: 0,
+    boilWindowMax: 2.6,
+    wasBoiling: false,
     lastElevationM: null,
     prevElevationM: null,
     lastDeltaM: null,
     lastPressureHpa: null,
     bubbles: [],
+    feedbackText: "",
+    feedbackColor: "#7ef9c8",
+    feedbackTimer: 0,
   };
+
+  function setFeedback(text, color) {
+    hypsometer.feedbackText = text;
+    hypsometer.feedbackColor = color;
+    hypsometer.feedbackTimer = 2.0;
+  }
 
   function getBoilingPoint(elevationM) {
     return 100.0 - elevationM * 0.0033;
@@ -128,11 +140,15 @@
     hypsometer.tempC = hypsometer.ambientC;
     hypsometer.heating = false;
     hypsometer.measuredTimer = 0;
+    hypsometer.boilWindowTimer = 0;
+    hypsometer.wasBoiling = false;
     hypsometer.lastElevationM = null;
     hypsometer.prevElevationM = null;
     hypsometer.lastDeltaM = null;
     hypsometer.lastPressureHpa = null;
     hypsometer.bubbles.length = 0;
+    hypsometer.feedbackText = "";
+    hypsometer.feedbackTimer = 0;
 
     terraces.forEach((t, idx) => {
       t.water = 0.35 + (idx % 2) * 0.05;
@@ -235,24 +251,34 @@
     if (hypsometer.state === "BOILING") {
       hypsometer.state = "MEASURED";
       hypsometer.measuredTimer = 2.2;
+      hypsometer.wasBoiling = false;
+      hypsometer.boilWindowTimer = 0;
       hypsometer.prevElevationM = hypsometer.lastElevationM;
       hypsometer.lastElevationM = t.elevationM;
       hypsometer.lastDeltaM =
         hypsometer.prevElevationM !== null ? Math.abs(t.elevationM - hypsometer.prevElevationM) : null;
       hypsometer.lastPressureHpa = getPressureHpa(t.elevationM);
+
       if (!t.measured) {
         t.measured = true;
         player.readings += 1;
         player.score += 150;
+        setFeedback(`ACCURATE! ${t.elevationM}m Recorded (+150)`, "#7ef9c8");
         createSplashBurst(player.x, player.y - 16, "#7ef9c8", 16);
       } else {
         player.score += 50;
+        setFeedback(`ACCURATE! Re-verified ${t.elevationM}m (+50)`, "#7ef9c8");
       }
 
       if (terraces.every((tier) => tier.measured)) {
         gameState = STATE.WIN;
         return;
       }
+    } else if (hypsometer.state === "OVERHEATED") {
+      player.stability = Math.max(0, player.stability - 5);
+      setFeedback("INCORRECT! Tube Overboiled (-5 Stability)", "#ff6b6b");
+    } else if (hypsometer.state === "HEATING" || hypsometer.state === "IDLE") {
+      setFeedback("INCORRECT! Too Cold — Heat to Green Zone", "#ffb347");
     }
 
     let hit = false;
@@ -348,6 +374,10 @@
 
     if (gameState !== STATE.PLAYING) return;
 
+    if (hypsometer.feedbackTimer > 0) {
+      hypsometer.feedbackTimer = Math.max(0, hypsometer.feedbackTimer - dt);
+    }
+
     let moveX = 0;
     if (keys.has("ArrowLeft") || keys.has("KeyA")) moveX -= 1;
     if (keys.has("ArrowRight") || keys.has("KeyD")) moveX += 1;
@@ -379,6 +409,10 @@
     } else if (hypsometer.heating) {
       hypsometer.tempC = Math.min(overheatPoint + 1.5, hypsometer.tempC + 28 * dt);
       if (hypsometer.tempC >= overheatPoint) {
+        if (hypsometer.wasBoiling) {
+          setFeedback("MISSED! Overboiled Past Target Level", "#ff6b6b");
+          hypsometer.wasBoiling = false;
+        }
         hypsometer.state = "OVERHEATED";
       } else if (hypsometer.tempC >= boilPoint - 1.2) {
         hypsometer.state = "BOILING";
@@ -392,7 +426,27 @@
       } else if (hypsometer.tempC >= boilPoint - 1.2) {
         hypsometer.state = "BOILING";
       } else {
+        if (hypsometer.wasBoiling) {
+          setFeedback("MISSED! Timing Window Expired", "#ff6b6b");
+          hypsometer.wasBoiling = false;
+        }
         hypsometer.state = "IDLE";
+      }
+    }
+
+    // Track timing window while in BOILING state
+    if (hypsometer.state === "BOILING") {
+      if (!hypsometer.wasBoiling) {
+        hypsometer.wasBoiling = true;
+        hypsometer.boilWindowTimer = hypsometer.boilWindowMax;
+      } else {
+        hypsometer.boilWindowTimer -= dt;
+        if (hypsometer.boilWindowTimer <= 0) {
+          hypsometer.wasBoiling = false;
+          hypsometer.tempC = hypsometer.ambientC + 10;
+          hypsometer.state = "IDLE";
+          setFeedback("MISSED! Timing Window Expired", "#ff6b6b");
+        }
       }
     }
 
@@ -697,12 +751,10 @@
       ctx.fillText(`${mark} ${tier.elevationM}m`, 36 + idx * 92, 88);
     });
 
-    // Shaft positions & elevation drops
     ctx.fillStyle = "#bfe9ff";
     ctx.font = "11px Segoe UI, sans-serif";
     ctx.fillText("Shafts: x=920 (1420→1360m) | x=280 (1360→1295m) | x=990 (1295→1220m)", 36, 110);
 
-    // Tutorial instructions
     ctx.fillStyle = "#dcebe6";
     ctx.font = "12px Segoe UI, sans-serif";
     ctx.fillText("1. W/S & A/D: Visit each terrace tier", 36, 132);
@@ -783,7 +835,10 @@
     ctx.font = "13px Segoe UI, sans-serif";
     ctx.fillText(`Temp: ${hypsometer.tempC.toFixed(1)} °C`, px + 56, py + 74);
     ctx.fillText(`Boil Pt: ${boilPt.toFixed(1)} °C`, px + 56, py + 94);
-    if (hypsometer.lastElevationM !== null) {
+    if (hypsometer.state === "BOILING") {
+      ctx.fillStyle = "#7ef9c8";
+      ctx.fillText(`Window: ${hypsometer.boilWindowTimer.toFixed(1)}s`, px + 56, py + 128);
+    } else if (hypsometer.lastElevationM !== null) {
       ctx.fillStyle = "#7fd4ff";
       ctx.fillText(`Last: ${hypsometer.lastElevationM}m / ${hypsometer.lastPressureHpa.toFixed(0)} hPa`, px + 56, py + 128);
       if (hypsometer.lastDeltaM !== null) {
@@ -795,6 +850,21 @@
     ctx.font = "11px Segoe UI, sans-serif";
     ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 166);
     ctx.fillText("Space in Green Zone: Measure", px + 56, py + 182);
+
+    // Center-top measurement timing feedback banner
+    if (hypsometer.feedbackTimer > 0 && hypsometer.feedbackText) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, hypsometer.feedbackTimer);
+      ctx.fillStyle = "rgba(10, 22, 26, 0.85)";
+      ctx.beginPath();
+      ctx.roundRect(WIDTH / 2 - 190, 24, 380, 40, 8);
+      ctx.fill();
+      ctx.textAlign = "center";
+      ctx.fillStyle = hypsometer.feedbackColor;
+      ctx.font = "700 16px Segoe UI, sans-serif";
+      ctx.fillText(hypsometer.feedbackText, WIDTH / 2, 50);
+      ctx.restore();
+    }
   }
 
   function drawOverlay(title, subtitle, prompt) {
