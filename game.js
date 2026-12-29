@@ -568,9 +568,11 @@
 
     for (const rs of runoffStreams) {
       const t = terraces[rs.tier];
-      rs.x += rs.speed * stormIntensity * dt;
+      rs.x += rs.speed * stormIntensity * t.flowDir * dt;
       if (rs.x > t.xMax - 20) {
         rs.x = t.xMin + 10;
+      } else if (rs.x < t.xMin + 10) {
+        rs.x = t.xMax - 20;
       }
     }
 
@@ -634,9 +636,17 @@
     if (keys.has("ArrowLeft") || keys.has("KeyA")) moveX -= 1;
     if (keys.has("ArrowRight") || keys.has("KeyD")) moveX += 1;
 
-    player.slipping = slipperyZones.some(
-      (sz) => sz.tier === player.tier && player.x >= sz.x && player.x <= sz.x + sz.w
-    );
+    // Check if player is on a stone platform Safe Zone or a slippery wet/mossy zone
+    const platX = terraces[player.tier].xMin + 55;
+    player.inSafeZone = Math.abs(player.x - platX) < 34;
+    if (player.inSafeZone) {
+      player.slipping = false;
+      player.stability = Math.min(100, player.stability + 2.5 * dt);
+    } else {
+      player.slipping = slipperyZones.some(
+        (sz) => sz.tier === player.tier && player.x >= sz.x && player.x <= sz.x + sz.w
+      );
+    }
 
     const targetVx = moveX * player.speed;
     const accel = player.slipping ? 3.2 : 18.0;
@@ -778,10 +788,10 @@
         openSum += gate.open;
       }
 
-      t.water += 0.015 * stormIntensity * dt;
+      t.water += 0.018 * stormIntensity * dt;
 
       if (openSum > 0.05 && t.water > 0.1) {
-        const flow = 0.055 * openSum * dt;
+        const flow = 0.075 * openSum * dt;
         t.water = Math.max(0.1, t.water - flow);
         if (i < terraces.length - 1) {
           const lower = terraces[i + 1];
@@ -1035,6 +1045,9 @@
       ctx.fillRect(platX - 28, t.y - 8, 56, 10);
       ctx.fillStyle = "#4a5659";
       ctx.fillRect(platX - 32, t.y + 2, 64, 5);
+      ctx.fillStyle = "rgba(126, 249, 200, 0.75)";
+      ctx.font = "600 9px Segoe UI, sans-serif";
+      ctx.fillText("SAFE", platX - 12, t.y + 13);
 
       ctx.fillStyle = "rgba(210, 240, 248, 0.28)";
       ctx.strokeStyle = "#b8ced4";
@@ -1149,7 +1162,11 @@
     ctx.closePath();
     ctx.fill();
 
-    if (player.slipping) {
+    if (player.inSafeZone) {
+      ctx.fillStyle = "#7ef9c8";
+      ctx.font = "700 10px Segoe UI, sans-serif";
+      ctx.fillText("SAFE ZONE", px - 24, py - 54);
+    } else if (player.slipping) {
       ctx.fillStyle = "#8fd8ff";
       ctx.font = "700 10px Segoe UI, sans-serif";
       ctx.fillText("SLIP!", px - 12, py - 54);
