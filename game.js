@@ -37,6 +37,18 @@
     { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
   ];
 
+  // Coupled gears & puzzle rings linked to hypsometer mechanics
+  const gears = terraces.map((t, idx) => ({
+    id: idx,
+    x: t.xMin + 95,
+    y: t.y - 26,
+    radius: idx % 2 === 0 ? 18 : 15,
+    teeth: idx % 2 === 0 ? 10 : 8,
+    angle: 0,
+    angularVel: 0,
+    active: false,
+  }));
+
   const LEVEL_CONFIG = {
     1: {
       name: "Calm Terraces",
@@ -181,6 +193,12 @@
       t.sluiceTargetOpen = cfg.openGates[idx];
       t.sluiceOpen = cfg.openGates[idx] ? 1 : 0;
       t.measured = false;
+    });
+
+    gears.forEach((g) => {
+      g.angle = 0;
+      g.angularVel = 0;
+      g.active = false;
     });
 
     spawnBeacon();
@@ -329,6 +347,10 @@
       hypsometer.lastDeltaM =
         hypsometer.prevElevationM !== null ? Math.abs(t.elevationM - hypsometer.prevElevationM) : null;
       hypsometer.lastPressureHpa = getPressureHpa(t.elevationM);
+
+      // Impulse momentum to the active terrace gear
+      gears[player.tier].angularVel = 7.5;
+      gears[player.tier].active = true;
 
       if (!t.measured) {
         t.measured = true;
@@ -544,6 +566,26 @@
       if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
+    // Coupled gears: heating drives active gear, which transfers momentum to neighboring puzzle rings
+    if (hypsometer.heating) {
+      gears[player.tier].angularVel = Math.min(6.0, gears[player.tier].angularVel + 8.0 * dt);
+      gears[player.tier].active = true;
+    }
+    for (let i = 0; i < gears.length; i++) {
+      const g = gears[i];
+      if (i > 0) {
+        const diff = -gears[i - 1].angularVel * 0.72 - g.angularVel;
+        g.angularVel += diff * Math.min(1, dt * 3.5);
+      }
+      if (i < gears.length - 1) {
+        const diff = -gears[i + 1].angularVel * 0.72 - g.angularVel;
+        g.angularVel += diff * Math.min(1, dt * 3.5);
+      }
+      g.angle += g.angularVel * dt;
+      g.angularVel *= Math.max(0, 1 - 1.4 * dt);
+      g.active = Math.abs(g.angularVel) > 0.25;
+    }
+
     let overflowCount = 0;
     for (let i = 0; i < terraces.length; i++) {
       const t = terraces[i];
@@ -599,6 +641,53 @@
     if (player.stability <= 0) {
       player.stability = 0;
       gameState = STATE.GAMEOVER;
+    }
+  }
+
+  function drawCoupledGears() {
+    // Connection indicators between neighboring gears / puzzle rings
+    for (let i = 0; i < gears.length - 1; i++) {
+      const g1 = gears[i];
+      const g2 = gears[i + 1];
+      const activeLink = g1.active || g2.active;
+      ctx.save();
+      ctx.strokeStyle = activeLink ? "rgba(126, 249, 200, 0.75)" : "rgba(184, 206, 212, 0.25)";
+      ctx.lineWidth = activeLink ? 2.5 : 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(g1.x, g1.y);
+      ctx.lineTo(g2.x, g2.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw each toothed gear
+    for (const g of gears) {
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.rotate(g.angle);
+      ctx.fillStyle = g.active ? "#f2b84b" : "#7c8e94";
+      ctx.strokeStyle = "#1c2d33";
+      ctx.lineWidth = 1.2;
+
+      for (let t = 0; t < g.teeth; t++) {
+        const a = (t / g.teeth) * Math.PI * 2;
+        ctx.save();
+        ctx.rotate(a);
+        ctx.fillRect(-2.5, -g.radius - 4, 5, 6);
+        ctx.restore();
+      }
+
+      ctx.beginPath();
+      ctx.arc(0, 0, g.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#1c2d33";
+      ctx.beginPath();
+      ctx.arc(0, 0, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
   }
 
@@ -761,6 +850,8 @@
         ctx.stroke();
       }
     }
+
+    drawCoupledGears();
   }
 
   function drawBeacons() {
@@ -878,7 +969,7 @@
     const py = 18;
     ctx.fillStyle = "rgba(10, 22, 26, 0.80)";
     ctx.beginPath();
-    ctx.roundRect(px, py, 240, 194, 10);
+    ctx.roundRect(px, py, 240, 212, 10);
     ctx.fill();
 
     ctx.fillStyle = "#e8f3ee";
@@ -958,10 +1049,12 @@
         ctx.fillText(`Height Diff (ΔH): ${hypsometer.lastDeltaM}m`, px + 56, py + 146);
       }
     }
-    ctx.fillStyle = "#9ab8b0";
+    ctx.fillStyle = gears[player.tier].active ? "#f2b84b" : "#9ab8b0";
     ctx.font = "11px Segoe UI, sans-serif";
-    ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 166);
-    ctx.fillText("Space in Green Zone: Measure", px + 56, py + 182);
+    ctx.fillText(`Gear Momentum: ${Math.abs(gears[player.tier].angularVel * 10).toFixed(0)} RPM`, px + 56, py + 166);
+    ctx.fillStyle = "#9ab8b0";
+    ctx.fillText("Hold H/E: Heat | Release to Stop", px + 56, py + 184);
+    ctx.fillText("Space in Green Zone: Measure", px + 56, py + 200);
 
     if (hypsometer.feedbackTimer > 0 && hypsometer.feedbackText) {
       ctx.save();
