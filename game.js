@@ -37,7 +37,7 @@
     { id: 3, name: "Valley Floor", y: 615, xMin: 60, xMax: 1210, elevationM: 1220, water: 0.40, pressure: 0.25, sluiceX: 740, sluiceOpen: 0, sluiceTargetOpen: false, shaftX: null, measured: false },
   ];
 
-  // Coupled gears & puzzle rings with different starting rotation positions
+  // Coupled gears & puzzle rings with resistance, rotation delay, and sync state
   const START_RING_ANGLES = [0.9, -1.3, 1.8, -0.7];
   const gears = terraces.map((t, idx) => ({
     id: idx,
@@ -49,6 +49,9 @@
     angularVel: 0,
     ringAngle: START_RING_ANGLES[idx],
     ringAligned: false,
+    resistance: 0.2,
+    delayTimer: 0,
+    synced: true,
     active: false,
   }));
 
@@ -209,6 +212,9 @@
       g.angularVel = 0;
       g.ringAngle = START_RING_ANGLES[idx];
       g.ringAligned = false;
+      g.resistance = 0.2;
+      g.delayTimer = 0;
+      g.synced = true;
       g.active = false;
     });
 
@@ -352,9 +358,16 @@
 
     if (hypsometer.state === "BOILING") {
       if (!g.ringAligned) {
-        setFeedback("ALIGN PUZZLE RING! Hold Q/F to Align Gear", "#ffb347");
+        player.stability = Math.max(0, player.stability - 4);
+        setFeedback("FAILED! Incorrect Alignment — Align Ring (Q/F) (-4 Stability)", "#ff6b6b");
         return;
       }
+      if (!g.synced) {
+        player.stability = Math.max(0, player.stability - 3);
+        setFeedback("FAILED! Gears Out of Sync — Wait for Neighbors to Settle", "#ffb347");
+        return;
+      }
+
       hypsometer.state = "MEASURED";
       hypsometer.measuredTimer = 2.2;
       hypsometer.wasBoiling = false;
@@ -372,11 +385,11 @@
         t.measured = true;
         player.readings += 1;
         player.score += 150 * currentLevel;
-        setFeedback(`ACCURATE! ${t.elevationM}m Recorded (+${150 * currentLevel})`, "#7ef9c8");
+        setFeedback(`SUCCESS! ${t.elevationM}m Recorded (+${150 * currentLevel})`, "#7ef9c8");
         createSplashBurst(player.x, player.y - 16, "#7ef9c8", 16);
       } else {
         player.score += 50;
-        setFeedback(`ACCURATE! Re-verified ${t.elevationM}m (+50)`, "#7ef9c8");
+        setFeedback(`SUCCESS! Re-verified ${t.elevationM}m (+50)`, "#7ef9c8");
       }
 
       if (terraces.every((tier) => tier.measured)) {
@@ -385,9 +398,9 @@
       }
     } else if (hypsometer.state === "OVERHEATED") {
       player.stability = Math.max(0, player.stability - 5);
-      setFeedback("INCORRECT! Tube Overboiled (-5 Stability)", "#ff6b6b");
+      setFeedback("FAILED! Tube Overboiled (-5 Stability)", "#ff6b6b");
     } else if (hypsometer.state === "HEATING" || hypsometer.state === "IDLE") {
-      setFeedback("INCORRECT! Too Cold — Heat to Green Zone", "#ffb347");
+      setFeedback("FAILED! Too Cold — Heat to Green Zone", "#ffb347");
     }
 
     let hit = false;
@@ -582,30 +595,49 @@
       if (b.yNorm >= 1) hypsometer.bubbles.splice(i, 1);
     }
 
-    // Coupled gears & puzzle ring alignment (Q = CCW, F = CW)
+    // Coupled gears: resistance, rotation delay, neighbor mechanism coupling & sync
+    const activeGear = gears[player.tier];
+    const torque = 3.6 * (1 - activeGear.resistance * 0.55);
     if (keys.has("KeyQ")) {
-      gears[player.tier].angularVel = -3.2;
+      activeGear.angularVel = -torque;
+      activeGear.delayTimer = 0.14;
     } else if (keys.has("KeyF")) {
-      gears[player.tier].angularVel = 3.2;
+      activeGear.angularVel = torque;
+      activeGear.delayTimer = 0.14;
     } else if (hypsometer.heating) {
-      gears[player.tier].angularVel = Math.min(5.5, gears[player.tier].angularVel + 7.5 * dt);
+      activeGear.angularVel = Math.min(5.5, activeGear.angularVel + 7.5 * (1 - activeGear.resistance * 0.4) * dt);
     }
 
     for (let i = 0; i < gears.length; i++) {
       const g = gears[i];
-      if (i > 0) {
-        const diff = -gears[i - 1].angularVel * 0.72 - g.angularVel;
-        g.angularVel += diff * Math.min(1, dt * 3.5);
+      g.resistance = Math.min(0.85, 0.15 + terraces[i].water * 0.45 + terraces[i].pressure * 0.25);
+
+      if (g.delayTimer > 0) {
+        g.delayTimer = Math.max(0, g.delayTimer - dt);
+      } else {
+        if (i > 0) {
+          const diff = -gears[i - 1].angularVel * 0.72 - g.angularVel;
+          g.angularVel += diff * Math.min(1, dt * (3.5 - g.resistance * 1.5));
+        }
+        if (i < gears.length - 1) {
+          const diff = -gears[i + 1].angularVel * 0.72 - g.angularVel;
+          g.angularVel += diff * Math.min(1, dt * (3.5 - g.resistance * 1.5));
+        }
       }
-      if (i < gears.length - 1) {
-        const diff = -gears[i + 1].angularVel * 0.72 - g.angularVel;
-        g.angularVel += diff * Math.min(1, dt * 3.5);
-      }
+
       g.angle += g.angularVel * dt;
       g.ringAngle = normalizeAngle(g.ringAngle + g.angularVel * 0.55 * dt);
       g.ringAligned = Math.abs(g.ringAngle) < 0.38;
-      g.angularVel *= Math.max(0, 1 - 1.5 * dt);
+      g.angularVel *= Math.max(0, 1 - (1.4 + g.resistance) * dt);
       g.active = Math.abs(g.angularVel) > 0.25;
+
+      if (g.active && g.ringAligned) {
+        terraces[i].pressure = Math.max(0.1, terraces[i].pressure - 0.03 * dt);
+      }
+
+      const leftVel = i > 0 ? Math.abs(gears[i - 1].angularVel) : 0;
+      const rightVel = i < gears.length - 1 ? Math.abs(gears[i + 1].angularVel) : 0;
+      g.synced = leftVel < 2.2 && rightVel < 2.2;
     }
 
     let overflowCount = 0;
@@ -683,7 +715,6 @@
     }
 
     for (const g of gears) {
-      // Outer puzzle ring with alignment notch
       ctx.save();
       ctx.translate(g.x, g.y);
       ctx.strokeStyle = g.ringAligned ? "#7ef9c8" : "rgba(255, 179, 71, 0.65)";
@@ -692,11 +723,9 @@
       ctx.arc(0, 0, g.radius + 7, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Fixed top target notch
       ctx.fillStyle = "#7ef9c8";
       ctx.fillRect(-2, -g.radius - 11, 4, 5);
 
-      // Rotating ring indicator dot
       ctx.rotate(g.ringAngle);
       ctx.fillStyle = g.ringAligned ? "#7ef9c8" : "#ffb347";
       ctx.beginPath();
@@ -704,7 +733,6 @@
       ctx.fill();
       ctx.restore();
 
-      // Inner toothed gear
       ctx.save();
       ctx.translate(g.x, g.y);
       ctx.rotate(g.angle);
@@ -1092,11 +1120,16 @@
       }
     }
     const curGear = gears[player.tier];
-    ctx.fillStyle = curGear.ringAligned ? "#7ef9c8" : "#ffb347";
+    ctx.fillStyle = curGear.ringAligned && curGear.synced ? "#7ef9c8" : "#ffb347";
     ctx.font = "600 11px Segoe UI, sans-serif";
-    ctx.fillText(`Ring: ${curGear.ringAligned ? "ALIGNED (Ready)" : "UNALIGNED (Q/F)"}`, px + 56, py + 166);
+    const syncText = !curGear.ringAligned
+      ? "UNALIGNED (Q/F)"
+      : curGear.synced
+        ? "ALIGNED & SYNCED"
+        : "OUT OF SYNC";
+    ctx.fillText(`Ring: ${syncText}`, px + 56, py + 166);
     ctx.fillStyle = curGear.active ? "#f2b84b" : "#9ab8b0";
-    ctx.fillText(`Gear Momentum: ${Math.abs(curGear.angularVel * 10).toFixed(0)} RPM`, px + 56, py + 184);
+    ctx.fillText(`Momentum: ${Math.abs(curGear.angularVel * 10).toFixed(0)} RPM | Res: ${Math.round(curGear.resistance * 100)}%`, px + 56, py + 184);
     ctx.fillStyle = "#9ab8b0";
     ctx.fillText("Hold H/E: Heat | Space: Measure", px + 56, py + 202);
 
@@ -1105,7 +1138,7 @@
       ctx.globalAlpha = Math.min(1, hypsometer.feedbackTimer);
       ctx.fillStyle = "rgba(10, 22, 26, 0.85)";
       ctx.beginPath();
-      ctx.roundRect(WIDTH / 2 - 200, 24, 400, 40, 8);
+      ctx.roundRect(WIDTH / 2 - 220, 24, 440, 40, 8);
       ctx.fill();
       ctx.textAlign = "center";
       ctx.fillStyle = hypsometer.feedbackColor;
