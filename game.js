@@ -1023,17 +1023,35 @@
         }
       }
 
+      const chanH = currentLevel === 4 ? 15 : 9;
       ctx.fillStyle = "#1c333b";
-      ctx.fillRect(t.xMin, t.y + 4, t.xMax - t.xMin, 9);
-      ctx.strokeStyle = "rgba(140, 218, 240, 0.45)";
+      ctx.fillRect(t.xMin, t.y + 4, t.xMax - t.xMin, chanH);
+      ctx.strokeStyle = "rgba(140, 218, 240, 0.50)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       const flowOffset = ((elapsed * 70 * t.flowDir) % 40 + 40) % 40;
       for (let cx = t.xMin + flowOffset; cx < t.xMax - 20; cx += 40) {
         ctx.moveTo(cx, t.y + 8);
         ctx.lineTo(cx + 16 * t.flowDir, t.y + 8);
+        if (currentLevel === 4) {
+          ctx.moveTo(cx + 10, t.y + 14);
+          ctx.lineTo(cx + 10 + 18 * t.flowDir, t.y + 14);
+        }
       }
       ctx.stroke();
+
+      // Connected sluice mechanism pipes on the final hillside terrace area (Level 4)
+      if (currentLevel === 4 && t.gates.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(143, 216, 255, 0.45)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(t.gates[0].x, t.y + 10);
+        ctx.lineTo(t.gates[1].x, t.y + 10);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       ctx.strokeStyle = "rgba(170, 235, 255, 0.45)";
       ctx.lineWidth = 1.6;
